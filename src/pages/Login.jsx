@@ -63,6 +63,7 @@ export default function Login() {
     try {
       const response = await api.post('/auth/trocar-senha', {
         usuarioId: usuarioTemp.usuarioId,
+        senhaAtual: senha,
         novaSenha: novaSenha
       });
 

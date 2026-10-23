@@ -13,7 +13,6 @@ import {
   Loader2,
   LogOut,
   CalendarDays,
-  Wallet,
   ShieldCheck,
   Activity,
   Music,
@@ -43,6 +42,7 @@ export default function PortalInstrutor() {
   // Fluxo de pastas baseado em parcelas reais
   const [parcelas, setParcelas] = useState([]);
   const [carregandoParcelas, setCarregandoParcelas] = useState(true);
+  const [anoSelecionado, setAnoSelecionado] = useState(new Date().getFullYear());
   const [parcelaSelecionada, setParcelaSelecionada] = useState(null);
   const [mesSelecionado, setMesSelecionado] = useState(null);
 
@@ -75,6 +75,10 @@ export default function PortalInstrutor() {
       const params = minhaCategoria && minhaCategoria !== 'N/A' ? { categoria: minhaCategoria } : {};
       const res = await api.get("/parcelas", { params });
       setParcelas(res.data);
+      const anos = [...new Set(res.data.map((p) => p.anoVigencia).filter(Boolean))].sort((a, b) => b - a);
+      if (anos.length > 0 && !anos.includes(anoSelecionado)) {
+        setAnoSelecionado(anos[0]);
+      }
     } catch (error) {
       console.error("Erro ao carregar parcelas:", error);
     } finally {
@@ -100,33 +104,30 @@ export default function PortalInstrutor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const entrarNaParcela = (parcela) => {
-    setParcelaSelecionada(parcela);
-    resetarFluxoUpload();
-  };
+  const anosDisponiveis = [...new Set(parcelas.map((p) => p.anoVigencia).filter(Boolean))].sort((a, b) => b - a);
+  const parcelasDoAno = parcelas.filter((p) => p.anoVigencia === anoSelecionado);
+  const parcelaParaMes = (mes) => parcelasDoAno.find((p) => (p.mesesReferencia || "").split(", ").includes(mes));
 
-  const voltarParaParcelas = () => {
-    setParcelaSelecionada(null);
-    setMesSelecionado(null);
-    resetarFluxoUpload();
+  const entrarNoMes = (mes) => {
+    const parcela = parcelaParaMes(mes);
+    if (!parcela) return;
+    setParcelaSelecionada(parcela);
+    setMesSelecionado(mes);
+    resetarUpload();
   };
 
   const voltarParaMeses = () => {
+    setParcelaSelecionada(null);
     setMesSelecionado(null);
-    resetarFluxoUpload();
+    resetarUpload();
   };
 
-  const resetarFluxoUpload = () => {
+  const resetarUpload = () => {
     setArquivoNotaFiscal(null);
     setAnexosExtras([]);
     setShowFormulario(false);
     setIsEditing(false);
-    setMesSelecionado(null);
   };
-
-  const mesesDaParcela = parcelaSelecionada?.mesesReferencia
-      ? parcelaSelecionada.mesesReferencia.split(", ").filter(m => TODOS_OS_MESES.includes(m))
-      : [];
 
   const limite30MB = 30 * 1024 * 1024;
 
@@ -278,7 +279,7 @@ formData.append("numero", dadosNota.numero);
       console.log("Despesa salva com sucesso:", response.data);
       alert("Prestação de contas salva com sucesso!");
 
-      voltarParaParcelas();
+      voltarParaMeses();
     } catch (error) {
       console.error("Erro ao salvar despesa:", error);
       alert(obterMensagemErro(error, "Erro ao enviar a prestação de contas. Verifique o console."));
@@ -330,34 +331,41 @@ formData.append("numero", dadosNota.numero);
 
       <main className="flex-1 max-w-5xl w-full mx-auto p-8">
         <div className="flex items-center gap-2 mb-7 text-sm font-medium text-stone-500">
-          <button onClick={voltarParaParcelas} className="hover:text-brand-700 transition-colors">
+          <button onClick={voltarParaMeses} className="hover:text-brand-700 transition-colors">
             Prestação de Contas
           </button>
-          {parcelaSelecionada && (
+          {mesSelecionado && (
             <>
               <span className="text-stone-300">/</span>
-              <button onClick={voltarParaMeses} className="hover:text-brand-700 transition-colors">
-                Parcela 0{parcelaSelecionada.numero} ({parcelaSelecionada.anoVigencia})
-              </button>
-            </>
-          )}
-          {parcelaSelecionada && mesSelecionado && (
-            <>
-              <span className="text-stone-300">/</span>
-              <span className="text-stone-900">{mesSelecionado}</span>
+              <span className="text-stone-900">{mesSelecionado} {anoSelecionado}</span>
             </>
           )}
         </div>
 
-        {/* PASSO 1: ESCOLHER A PARCELA */}
-        {!parcelaSelecionada && (
+        {/* PASSO ÚNICO: ESCOLHER ANO + MÊS DE COMPETÊNCIA */}
+        {!mesSelecionado && (
           <div>
-            <div className="flex items-center gap-2 mb-5">
-              <Wallet className="w-5 h-5 text-brand-700" />
-              <h2 style={heading} className="text-xl text-stone-900">
-                Escolha a parcela para prestar contas
-              </h2>
+            <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="w-5 h-5 text-brand-700" />
+                <h2 style={heading} className="text-xl text-stone-900">
+                  Prestação de Contas
+                </h2>
+              </div>
+              <select
+                value={anoSelecionado}
+                onChange={(e) => setAnoSelecionado(Number(e.target.value))}
+                className="px-3 py-2 rounded-xl border border-cream-200 bg-white text-sm font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-brand-500/40 cursor-pointer"
+              >
+                {anosDisponiveis.map((ano) => (
+                  <option key={ano} value={ano}>{ano}</option>
+                ))}
+              </select>
             </div>
+
+            <p className="text-sm text-stone-500 mb-5">
+              Escolha o mês de competência para anexar a nota fiscal e os relatórios.
+            </p>
 
             {carregandoParcelas ? (
               <div className="flex justify-center py-16 text-stone-400">
@@ -365,25 +373,29 @@ formData.append("numero", dadosNota.numero);
               </div>
             ) : parcelas.length === 0 ? (
               <div className="text-center py-16 border border-dashed border-cream-200 rounded-2xl bg-white text-sm text-stone-500">
-                Nenhuma parcela liberada para prestação de contas no momento.
+                Nenhum período liberado para prestação de contas no momento.
               </div>
             ) : (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                {parcelas.map((parcela) => (
-                  <button
-                    key={parcela.id}
-                    onClick={() => entrarNaParcela(parcela)}
-                    className="bg-white border border-cream-200 p-6 rounded-2xl hover:border-brand-300 hover:shadow-md transition-all flex flex-col items-center group"
-                  >
-                    <Folder className="w-12 h-12 text-brand-200 group-hover:text-brand-500 group-hover:scale-110 group-hover:-rotate-2 transition-all duration-200 mb-3" strokeWidth={1.5} />
-                    <span className="text-stone-700 font-semibold text-sm group-hover:text-stone-900">
-                      Parcela 0{parcela.numero}
-                    </span>
-                    <span className="text-xs text-stone-400 mt-1">
-                      {parcela.anoVigencia} · Parcelas abertas
-                    </span>
-                  </button>
-                ))}
+              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                {TODOS_OS_MESES.map((mes) => {
+                  const disponivel = !!parcelaParaMes(mes);
+                  return (
+                    <button
+                      key={mes}
+                      onClick={() => entrarNoMes(mes)}
+                      disabled={!disponivel}
+                      className={`p-5 rounded-2xl transition-all flex flex-col items-center group ${disponivel ? 'bg-white border border-cream-200 hover:border-brand-300 hover:shadow-sm' : 'bg-white border border-cream-100 opacity-40 cursor-not-allowed'}`}
+                    >
+                      <Folder className={`w-8 h-8 mb-2.5 transition-colors ${disponivel ? 'text-stone-300 group-hover:text-brand-600' : 'text-stone-200'}`} strokeWidth={1.5} />
+                      <span className="text-stone-700 font-semibold text-sm group-hover:text-stone-900">
+                        {mes}
+                      </span>
+                      {!disponivel && (
+                        <span className="text-[10px] text-stone-400 mt-1">Indisponível</span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -426,33 +438,6 @@ formData.append("numero", dadosNota.numero);
                 </div>
               </div>
             )}
-          </div>
-        )}
-
-        {/* PASSO 2: ESCOLHER O MÊS DE COMPETÊNCIA */}
-        {parcelaSelecionada && !mesSelecionado && (
-          <div>
-            <div className="flex items-center gap-2 mb-5">
-              <CalendarDays className="w-5 h-5 text-brand-700" />
-              <h2 style={heading} className="text-xl text-stone-900">
-                Parcela 0{parcelaSelecionada.numero} — escolha o mês de competência
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
-              {(mesesDaParcela.length > 0 ? mesesDaParcela : TODOS_OS_MESES).map((mes) => (
-                <button
-                  key={mes}
-                  onClick={() => setMesSelecionado(mes)}
-                  className="bg-white border border-cream-200 p-5 rounded-2xl hover:border-brand-300 hover:shadow-sm transition-all flex flex-col items-center group"
-                >
-                  <Folder className="w-8 h-8 text-stone-300 group-hover:text-brand-600 transition-colors mb-2.5" strokeWidth={1.5} />
-                  <span className="text-stone-700 font-semibold text-sm group-hover:text-stone-900">
-                    {mes}
-                  </span>
-                </button>
-              ))}
-            </div>
           </div>
         )}
 

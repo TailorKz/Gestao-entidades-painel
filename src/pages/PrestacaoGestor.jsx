@@ -373,37 +373,41 @@ export default function PrestacaoGestor() {
                 {abaAtiva === 'ESTIMADA' && (
                     <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse min-w-[560px]">
-<thead>
-                                    <tr className="border-b-2 border-cream-200 text-stone-800 text-sm">
-                                        <th className="px-4 py-4 font-bold w-24 text-center">#</th>
-                                        <th className="px-6 py-4 font-bold">Descrição</th>
-                                        <th className="px-6 py-4 font-bold w-48">Valor (R$)</th>
-                                        <th className="px-6 py-4 w-16"></th>
-                                    </tr>
-                                </thead>
+                            <thead>
+                                <tr className="border-b-2 border-stone-800 text-stone-800 text-sm">
+                                    <th className="px-3 py-2.5 font-bold w-12 text-center">#</th>
+                                    <th className="px-3 py-2.5 font-bold w-[45%]">Descrição</th>
+                                    <th className="px-3 py-2.5 font-bold">Valor (R$)</th>
+                                    <th className="px-3 py-2.5 w-12"></th>
+                                </tr>
+                            </thead>
                             <tbody>
                                 {estimativas.map((est, index) => (
-                                    <tr key={est.id} className={`${index % 2 === 0 ? 'bg-white' : 'bg-cream-50/50'} border-b border-cream-100 group`}>
+                                    <tr
+                                        key={est.id}
+                                        onClick={estimativaEmEdicao?.id === est.id ? undefined : () => iniciarEdicaoEstimativa(est)}
+                                        className={`border-b border-cream-100 group ${estimativaEmEdicao?.id === est.id ? '' : 'cursor-pointer hover:bg-cream-50'}`}
+                                    >
                                         {estimativaEmEdicao?.id === est.id ? (
                                             <>
-                                                <td className="px-4 py-3.5" />
-                                                <td className="px-6 py-3.5">
+                                                <td className="px-3 py-2" />
+                                                <td className="px-3 py-2">
                                                     <input
                                                         type="text"
-                                                        className="w-full px-3 py-2 border border-cream-200 bg-white rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40"
+                                                        className="w-full px-3 py-1.5 border border-cream-200 bg-white rounded-lg text-sm outline-none focus:ring-2 focus:ring-brand-500/40"
                                                         value={dadosEstEdicao.descricao}
                                                         onChange={e => setDadosEstEdicao({ ...dadosEstEdicao, descricao: e.target.value })}
                                                     />
                                                 </td>
-                                                <td className="px-6 py-3.5">
+                                                <td className="px-3 py-2">
                                                     <input
                                                         type="text"
-                                                        className="w-full px-3 py-2 border border-cream-200 bg-white rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-brand-500/40"
+                                                        className="w-full px-3 py-1.5 border border-cream-200 bg-white rounded-lg text-sm font-medium outline-none focus:ring-2 focus:ring-brand-500/40"
                                                         value={dadosEstEdicao.valor}
                                                         onChange={e => setDadosEstEdicao({ ...dadosEstEdicao, valor: e.target.value })}
                                                     />
                                                 </td>
-                                                <td className="px-6 py-3.5 text-right space-x-1">
+                                                <td className="px-3 py-2 text-right space-x-1">
                                                     <button onClick={handleSalvarEdicaoEstimativa} disabled={isSaving} className="p-1.5 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors disabled:opacity-50" title="Salvar">
                                                         {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                                                     </button>
@@ -414,24 +418,21 @@ export default function PrestacaoGestor() {
                                             </>
                                         ) : (
                                             <>
-                                                <td className="px-4 py-3.5">
+                                                <td className="px-3 py-2">
                                                     <div className="flex items-center justify-center gap-1">
                                                         <span className="text-xs font-bold text-stone-400 w-5 text-center">{index + 1}</span>
-                                                        <button onClick={() => moverEstimativa(index, -1)} disabled={index === 0} className="text-stone-300 hover:text-brand-700 disabled:opacity-20 transition-colors p-0.5" title="Mover para cima">
+                                                        <button onClick={(e) => { e.stopPropagation(); moverEstimativa(index, -1); }} disabled={index === 0} className="text-stone-300 hover:text-brand-700 disabled:opacity-20 transition-colors p-0.5" title="Mover para cima">
                                                             <ArrowUp className="w-3.5 h-3.5" />
                                                         </button>
-                                                        <button onClick={() => moverEstimativa(index, 1)} disabled={index === estimativas.length - 1} className="text-stone-300 hover:text-brand-700 disabled:opacity-20 transition-colors p-0.5" title="Mover para baixo">
+                                                        <button onClick={(e) => { e.stopPropagation(); moverEstimativa(index, 1); }} disabled={index === estimativas.length - 1} className="text-stone-300 hover:text-brand-700 disabled:opacity-20 transition-colors p-0.5" title="Mover para baixo">
                                                             <ArrowDown className="w-3.5 h-3.5" />
                                                         </button>
                                                     </div>
                                                 </td>
-                                                <td className="px-6 py-3.5 text-sm text-stone-700">{legendaEstimativa(est.descricao)}</td>
-                                                <td className="px-6 py-3.5 text-sm font-medium text-stone-900">{formatarMoeda(est.valor)}</td>
-                                                <td className="px-6 py-3.5 text-right">
-                                                    <button onClick={() => iniciarEdicaoEstimativa(est)} className="text-stone-300 hover:text-brand-700 transition-colors p-1.5 rounded-md" title="Editar">
-                                                        <Edit2 className="w-4 h-4" />
-                                                    </button>
-                                                    <button onClick={() => handleDeletarEstimativa(est.id)} className="text-stone-300 hover:text-red-500 transition-colors p-1.5 rounded-md" title="Excluir">
+                                                <td className="px-3 py-2 text-[15px] font-medium text-stone-800">{legendaEstimativa(est.descricao)}</td>
+                                                <td className="px-3 py-2 text-[15px] font-semibold text-stone-900 whitespace-nowrap">{formatarMoeda(est.valor)}</td>
+                                                <td className="px-3 py-2 text-right w-12">
+                                                    <button onClick={(e) => { e.stopPropagation(); handleDeletarEstimativa(est.id); }} className="text-stone-300 hover:text-red-500 transition-colors p-1.5 rounded-md" title="Excluir">
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>
                                                 </td>
@@ -442,23 +443,23 @@ export default function PrestacaoGestor() {
 
                                 {/* Linha Contínua */}
                                 <tr className="bg-brand-50/40 border-b border-cream-200">
-                                    <td className="px-4 py-3"></td>
-                                    <td className="px-4 py-3">
+                                    <td className="px-3 py-2"></td>
+                                    <td className="px-3 py-2">
                                         <input
                                             type="text" placeholder="Descreva o novo gasto..."
-                                            className="w-full bg-white border border-cream-200 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 rounded-xl shadow-sm text-sm px-3 py-2 outline-none placeholder:text-stone-400"
+                                            className="w-full bg-white border border-cream-200 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 rounded-lg shadow-sm text-sm px-3 py-1.5 outline-none placeholder:text-stone-400"
                                             value={novaLinha.descricao} onChange={e => setNovaLinha({...novaLinha, descricao: e.target.value})} onKeyDown={handleKeyDown} disabled={isSaving}
                                         />
                                     </td>
-                                    <td className="px-4 py-3">
+                                    <td className="px-3 py-2">
                                         <input
                                             type="text" placeholder="0,00"
-                                            className="w-full bg-white border border-cream-200 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 rounded-xl shadow-sm text-sm font-medium px-3 py-2 outline-none placeholder:text-stone-400"
+                                            className="w-full bg-white border border-cream-200 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 rounded-lg shadow-sm text-sm font-medium px-3 py-1.5 outline-none placeholder:text-stone-400"
                                             value={novaLinha.valor} onChange={e => setNovaLinha({...novaLinha, valor: e.target.value})} onKeyDown={handleKeyDown} disabled={isSaving}
                                         />
                                     </td>
-                                    <td className="px-4 py-3 text-right">
-                                        <button onClick={handleSalvarNovaLinha} disabled={!novaLinha.descricao || !novaLinha.valor || isSaving} className="bg-brand-700 text-white p-2 rounded-xl hover:bg-brand-800 disabled:opacity-40 transition-colors">
+                                    <td className="px-3 py-2 text-right">
+                                        <button onClick={handleSalvarNovaLinha} disabled={!novaLinha.descricao || !novaLinha.valor || isSaving} className="bg-brand-700 text-white p-2 rounded-lg hover:bg-brand-800 disabled:opacity-40 transition-colors">
                                             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                                         </button>
                                     </td>

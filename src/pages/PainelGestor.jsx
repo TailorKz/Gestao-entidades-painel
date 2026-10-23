@@ -11,6 +11,8 @@ export default function PainelGestor() {
 
   // Estados da Lista Principal
   const [instrutores, setInstrutores] = useState([]);
+  const [administradores, setAdministradores] = useState([]);
+  const [abaEquipe, setAbaEquipe] = useState('INSTRUTORES');
   const [showModal, setShowModal] = useState(false);
 
   // ESTADO CORRIGIDO: Único objeto para todo o formulário
@@ -19,7 +21,8 @@ export default function PainelGestor() {
       login: '',
       senha: '',
       categoria: getSetorAtivo(),
-      observacoes: ''
+      observacoes: '',
+      role: 'INSTRUTOR'
   });
 
   // Estados da Visão Detalhada (Pasta do Instrutor)
@@ -40,9 +43,19 @@ export default function PainelGestor() {
     }
   };
 
+  const carregarAdministradores = async () => {
+    try {
+      const response = await api.get('/usuarios/gestores');
+      setAdministradores(response.data);
+    } catch (error) {
+      console.error("Erro ao carregar administradores", error);
+    }
+  };
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     carregarInstrutores();
+    carregarAdministradores();
   }, []);
 
   useEffect(() => {
@@ -55,24 +68,38 @@ export default function PainelGestor() {
   const handleCadastrar = async (e) => {
     e.preventDefault();
     try {
+      const ehInstrutor = dadosInstrutor.role === 'INSTRUTOR';
       const payload = {
         nome: dadosInstrutor.nome,
         login: dadosInstrutor.login,
         senha: dadosInstrutor.senha,
         observacoes: dadosInstrutor.observacoes,
-        role: 'INSTRUTOR',
-        categoria: dadosInstrutor.categoria
+        role: dadosInstrutor.role,
+        categoria: ehInstrutor ? dadosInstrutor.categoria : null
       };
 
       await api.post('/usuarios', payload);
 
-      alert("Instrutor cadastrado com sucesso!");
+      alert(ehInstrutor ? "Instrutor cadastrado com sucesso!" : "Administrador cadastrado com sucesso!");
       setShowModal(false);
-      setDadosInstrutor({ nome: '', login: '', senha: '', categoria: getSetorAtivo(), observacoes: '' });
+      setDadosInstrutor({ nome: '', login: '', senha: '', categoria: getSetorAtivo(), observacoes: '', role: 'INSTRUTOR' });
       carregarInstrutores();
+      carregarAdministradores();
     } catch (error) {
       alert(obterMensagemErro(error, "Erro ao cadastrar. Verifique os dados."));
     }
+  };
+
+  const abrirModalCadastro = () => {
+    setDadosInstrutor({
+      nome: '',
+      login: '',
+      senha: '',
+      categoria: getSetorAtivo(),
+      observacoes: '',
+      role: abaEquipe === 'ADMINISTRADORES' ? 'GESTOR_ENTIDADE' : 'INSTRUTOR'
+    });
+    setShowModal(true);
   };
 
   // Função para abrir a pasta do instrutor
@@ -153,6 +180,7 @@ export default function PainelGestor() {
   };
 
   const instrutoresFiltrados = instrutores;
+  const ehSuperAdmin = localStorage.getItem('usuarioRole') === 'SUPER_ADMIN';
 
   return (
     <div className="flex flex-col max-w-6xl w-full mx-auto p-6 lg:p-10">
@@ -241,46 +269,99 @@ export default function PainelGestor() {
       ) : (
         /* CASO CONTRÁRIO -> MOSTRA A LISTA GERAL */
         <div className="animate-in fade-in duration-200">
-          <div className="flex justify-between items-center mb-5">
-            <h2 style={heading} className="text-xl text-stone-900 flex items-center gap-2">
-              <Users className="text-brand-700 w-6 h-6" /> Equipe de Instrutores
-            </h2>
+          {/* Tabs Instrutores / Administradores */}
+          <div className="flex bg-cream-100 p-1.5 rounded-full w-fit border border-cream-200 mb-5">
             <button
-              onClick={() => setShowModal(true)}
-              className="bg-brand-700 hover:bg-brand-800 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center gap-2 shadow-sm"
+              onClick={() => setAbaEquipe('INSTRUTORES')}
+              className={`px-5 py-2 rounded-full font-semibold text-sm transition-all ${abaEquipe === 'INSTRUTORES' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'}`}
             >
-              <UserPlus className="w-4 h-4" /> Novo Instrutor
+              Instrutores
+            </button>
+            <button
+              onClick={() => setAbaEquipe('ADMINISTRADORES')}
+              className={`px-5 py-2 rounded-full font-semibold text-sm transition-all ${abaEquipe === 'ADMINISTRADORES' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'}`}
+            >
+              Administradores
             </button>
           </div>
-          <p className="mb-5 text-sm text-stone-600 flex items-center gap-2">
-            {getSetorAtivo() === 'ESPORTE' ? <Activity className="w-4 h-4 text-emerald-600" /> : <Music className="w-4 h-4 text-amber-500" />}
-            Departamento de {getSetorAtivo() === 'ESPORTE' ? 'Esporte' : 'Cultura'} — filtrando equipe pelo seletor no topo.
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {instrutoresFiltrados.length === 0 ? (
-              <div className="col-span-full py-12 text-center text-sm text-stone-500 border border-dashed border-cream-200 rounded-2xl">
-                Nenhum instrutor cadastrado neste departamento.
-              </div>
-            ) : (
-              instrutoresFiltrados.map((instrutor) => (
-                <div key={instrutor.id} onClick={() => abrirPastaInstrutor(instrutor)} className="bg-white border border-cream-200 rounded-2xl p-4 hover:border-brand-300 hover:shadow-md transition-all cursor-pointer group">
-                  <div className="flex items-center gap-3 mb-3">
-                    <div className="w-9 h-9 rounded-full flex items-center justify-center font-semibold text-xs text-white bg-brand-700">
-                      {instrutor.nome.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="font-semibold text-stone-900 text-sm truncate group-hover:text-brand-700 transition-colors">{instrutor.nome}</h3>
-                      <p className="text-xs text-stone-500 truncate">Clique para abrir a pasta</p>
-                    </div>
-                  </div>
-                  <div className="pt-2.5 border-t border-cream-100 flex justify-between items-center text-xs">
-                    <span className="text-stone-500 font-medium">Acessar histórico</span>
-                    <ArrowLeft className="w-3.5 h-3.5 text-brand-500 rotate-180 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </div>
-                </div>
-              ))
-            )}
+
+          <div className="flex justify-between items-center mb-5 flex-wrap gap-3">
+            <h2 style={heading} className="text-xl text-stone-900 flex items-center gap-2">
+              <Users className="text-brand-700 w-6 h-6" /> {abaEquipe === 'INSTRUTORES' ? 'Equipe de Instrutores' : 'Administradores'}
+            </h2>
+            <button
+              onClick={abrirModalCadastro}
+              className="bg-brand-700 hover:bg-brand-800 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center gap-2 shadow-sm"
+            >
+              <UserPlus className="w-4 h-4" /> {abaEquipe === 'INSTRUTORES' ? 'Novo Instrutor' : 'Novo Administrador'}
+            </button>
           </div>
+
+          {abaEquipe === 'INSTRUTORES' ? (
+            <>
+              <p className="mb-5 text-sm text-stone-600 flex items-center gap-2">
+                {getSetorAtivo() === 'ESPORTE' ? <Activity className="w-4 h-4 text-emerald-600" /> : <Music className="w-4 h-4 text-amber-500" />}
+                Departamento de {getSetorAtivo() === 'ESPORTE' ? 'Esporte' : 'Cultura'} — filtrando equipe pelo seletor no topo.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {instrutoresFiltrados.length === 0 ? (
+                  <div className="col-span-full py-12 text-center text-sm text-stone-500 border border-dashed border-cream-200 rounded-2xl">
+                    Nenhum instrutor cadastrado neste departamento.
+                  </div>
+                ) : (
+                  instrutoresFiltrados.map((instrutor) => (
+                    <div key={instrutor.id} onClick={() => abrirPastaInstrutor(instrutor)} className="bg-white border border-cream-200 rounded-2xl p-4 hover:border-brand-300 hover:shadow-md transition-all cursor-pointer group">
+                      <div className="flex items-center gap-3 mb-3">
+                        <div className="w-9 h-9 rounded-full flex items-center justify-center font-semibold text-xs text-white bg-brand-700">
+                          {instrutor.nome.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-semibold text-stone-900 text-sm truncate group-hover:text-brand-700 transition-colors">{instrutor.nome}</h3>
+                          <p className="text-xs text-stone-500 truncate">Clique para abrir a pasta</p>
+                        </div>
+                      </div>
+                      <div className="pt-2.5 border-t border-cream-100 flex justify-between items-center text-xs">
+                        <span className="text-stone-500 font-medium">Acessar histórico</span>
+                        <ArrowLeft className="w-3.5 h-3.5 text-brand-500 rotate-180 opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="mb-5 text-sm text-stone-600">
+                Contas com acesso ao painel de gestão. Super Admins enxergam todas as entidades; Gestores gerenciam apenas a própria entidade.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {administradores.length === 0 ? (
+                  <div className="col-span-full py-12 text-center text-sm text-stone-500 border border-dashed border-cream-200 rounded-2xl">
+                    Nenhum administrador cadastrado.
+                  </div>
+                ) : (
+                  administradores.map((admin) => (
+                    <div key={admin.id} className="bg-white border border-cream-200 rounded-2xl p-4">
+                      <div className="flex items-center gap-3 mb-3">
+                        <div className="w-9 h-9 rounded-full flex items-center justify-center font-semibold text-xs text-white bg-stone-700">
+                          {admin.nome.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-semibold text-stone-900 text-sm truncate">{admin.nome}</h3>
+                          <p className="text-xs text-stone-500 truncate">{admin.login}</p>
+                        </div>
+                      </div>
+                      <div className="pt-2.5 border-t border-cream-100">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${admin.role === 'SUPER_ADMIN' ? 'bg-violet-100 text-violet-700' : 'bg-brand-100 text-brand-700'}`}>
+                          {admin.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Gestor da Entidade'}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -289,7 +370,7 @@ export default function PainelGestor() {
         <div className="fixed inset-0 bg-stone-900/50 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-cream-200 shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-6 py-4 border-b border-cream-200 flex justify-between items-center bg-cream-50">
-              <h3 style={heading} className="font-semibold text-stone-800 text-sm">Cadastrar Instrutor</h3>
+              <h3 style={heading} className="font-semibold text-stone-800 text-sm">{abaEquipe === 'INSTRUTORES' ? 'Cadastrar Instrutor' : 'Cadastrar Administrador'}</h3>
               <button onClick={() => setShowModal(false)} className="text-stone-400 hover:text-stone-700 transition-colors">
                 <X className="w-5 h-5" />
               </button>
@@ -306,6 +387,20 @@ export default function PainelGestor() {
                   onChange={e => setDadosInstrutor({...dadosInstrutor, nome: e.target.value})}
                 />
               </div>
+
+              {abaEquipe === 'ADMINISTRADORES' && (
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1.5">Nível de Acesso</label>
+                  <select
+                    className="w-full px-3 py-2 border border-cream-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500 bg-white"
+                    value={dadosInstrutor.role}
+                    onChange={e => setDadosInstrutor({...dadosInstrutor, role: e.target.value})}
+                  >
+                    <option value="GESTOR_ENTIDADE">Administrador (Gestor da Entidade)</option>
+                    {ehSuperAdmin && <option value="SUPER_ADMIN">Super Admin (total)</option>}
+                  </select>
+                </div>
+              )}
 
               <div className="col-span-2">
                   <label className="block text-xs font-bold text-stone-700 mb-1.5 uppercase">
@@ -347,20 +442,22 @@ export default function PainelGestor() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">Departamento</label>
-                <select
-                  className="w-full px-3 py-2 border border-cream-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500 bg-white"
-                  value={dadosInstrutor.categoria}
-                  onChange={e => setDadosInstrutor({...dadosInstrutor, categoria: e.target.value})}
-                >
-                  <option value="ESPORTE">Esporte</option>
-                  <option value="CULTURA">Cultura</option>
-                </select>
-              </div>
+              {dadosInstrutor.role === 'INSTRUTOR' && (
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1.5">Departamento</label>
+                  <select
+                    className="w-full px-3 py-2 border border-cream-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500 bg-white"
+                    value={dadosInstrutor.categoria}
+                    onChange={e => setDadosInstrutor({...dadosInstrutor, categoria: e.target.value})}
+                  >
+                    <option value="ESPORTE">Esporte</option>
+                    <option value="CULTURA">Cultura</option>
+                  </select>
+                </div>
+              )}
 
               <button type="submit" className="w-full bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold py-2.5 rounded-xl transition-colors mt-2">
-                Salvar Instrutor
+                {abaEquipe === 'INSTRUTORES' ? 'Salvar Instrutor' : 'Salvar Administrador'}
               </button>
             </form>
           </div>

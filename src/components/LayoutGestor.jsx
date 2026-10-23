@@ -93,7 +93,7 @@ export default function LayoutGestor() {
     { path: '/comprovantes', label: 'Comprovantes', icon: Landmark },
     { path: '/emprestimos-eventos', label: 'Empréstimos e Eventos', icon: ArrowLeftRight },
     { path: '/ginasios', label: 'Controle de Ginásios', icon: Dumbbell },
-    { path: '/grade-ginasios', label: 'Grade de Horários', icon: CalendarClock },
+    { path: '/grade-ginasios', label: 'Horários Ginásios', icon: CalendarClock },
     { path: '/prestacao-bancos', label: 'Prestação Bancos', icon: Banknote },
     ...(ehSuperAdmin ? [{ path: '/acoes-gerr', label: 'Ações GERR', icon: Settings }] : []),
   ];
