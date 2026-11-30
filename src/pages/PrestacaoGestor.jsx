@@ -38,6 +38,7 @@ export default function PrestacaoGestor() {
     const [modalParcela, setModalParcela] = useState({ aberto: false, modo: 'NOVA' });
     const [dadosParcela, setDadosParcela] = useState({ numero: '', valorInicial: '', categoria: getSetorAtivo() });
     const [mesesSelecionados, setMesesSelecionados] = useState([]);
+    const [recalculandoSaldo, setRecalculandoSaldo] = useState(false);
 
     const carregarParcelas = async () => {
         try {
@@ -266,6 +267,21 @@ export default function PrestacaoGestor() {
         setModalParcela({ aberto: true, modo: 'EDITAR' });
     };
 
+    const recalcularSaldo = async () => {
+        if (!parcelaSelecionada) return;
+        if (!window.confirm("Recalcular o saldo desta parcela a partir das despesas? Isso corrige divergências de valor.")) return;
+        setRecalculandoSaldo(true);
+        try {
+            await api.post(`/parcelas/${parcelaSelecionada.id}/recalcular-saldo`);
+            await carregarParcelas();
+            alert("Saldo recalculado com sucesso.");
+        } catch (error) {
+            alert(obterMensagemErro(error, "Erro ao recalcular o saldo."));
+        } finally {
+            setRecalculandoSaldo(false);
+        }
+    };
+
     const totalEstimado = estimativas.reduce((acc, curr) => acc + curr.valor, 0);
     const saldoProjetado = parcelaSelecionada ? (parcelaSelecionada.valorInicial - totalEstimado) : 0;
     const formatarMoeda = (valor) => Number(valor).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -297,6 +313,14 @@ export default function PrestacaoGestor() {
                         </select>
                         <button onClick={abrirModalEditarParcela} title="Editar Parcela" className="p-2.5 bg-white border border-cream-200 text-stone-500 hover:text-brand-700 hover:border-brand-200 rounded-xl shadow-sm transition-colors">
                             <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                            onClick={recalcularSaldo}
+                            disabled={recalculandoSaldo}
+                            title="Recalcular saldo da parcela a partir das despesas"
+                            className="p-2.5 bg-white border border-cream-200 text-stone-500 hover:text-brand-700 hover:border-brand-200 rounded-xl shadow-sm transition-colors disabled:opacity-50"
+                        >
+                            {recalculandoSaldo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Calculator className="w-4 h-4" />}
                         </button>
                         <button onClick={abrirModalNovaParcela} title="Nova Parcela" className="p-2.5 bg-brand-700 text-white border border-transparent hover:bg-brand-800 rounded-xl shadow-sm transition-colors">
                             <Plus className="w-4 h-4" />

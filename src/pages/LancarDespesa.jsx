@@ -134,12 +134,17 @@ export default function LancarDespesa() {
   };
 
   // Padrão: "Lançamento Avulso" já abre com a ação "Despesas Indiretas" marcada.
-  useEffect(() => {
-    if (modo !== 'AVULSO' || !formAberto || acaoGerrId) return;
-    const padrao = acoesGerr.find(a => (a.nome || '').trim().toLowerCase() === 'despesas indiretas');
-    if (padrao) setAcaoGerrId(padrao.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modo, acoesGerr, formAberto]);
+  // Ajuste de estado durante o render (em vez de useEffect), reexecutando só quando a
+  // combinação (modo, formAberto, acoesGerr) muda.
+  const chaveAcaoPadrao = modo === 'AVULSO' && formAberto ? acoesGerr : null;
+  const [chaveAcaoPadraoAplicada, setChaveAcaoPadraoAplicada] = useState(null);
+  if (chaveAcaoPadrao !== chaveAcaoPadraoAplicada) {
+    setChaveAcaoPadraoAplicada(chaveAcaoPadrao);
+    if (chaveAcaoPadrao && !acaoGerrId) {
+      const padrao = acoesGerr.find(a => (a.nome || '').trim().toLowerCase() === 'despesas indiretas');
+      if (padrao) setAcaoGerrId(padrao.id);
+    }
+  }
 
   // Quando o instrutor tem somente uma ação fixa vinculada, marca ela automaticamente.
   const aoSelecionarInstrutor = (id) => {

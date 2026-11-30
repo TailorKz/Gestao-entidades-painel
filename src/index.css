@@ -4,25 +4,90 @@
   --font-sans: "Nunito Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-heading: "Varela Round", "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
 
-  --color-warm: #F6F2EC;
-  --color-cream-50: #FBF9F5;
-  --color-cream-100: #F4EFE7;
-  --color-cream-200: #E9E1D4;
+  /* ---- Tokens semânticos (novo visual) ---- */
+  --color-primary: #3D6B59;
+  --color-primary-hover: #335A4B;
+  --color-primary-light: #4E826E;
+  --color-card: #F4F6F5;
+  --color-border: #E6ECE9;
+  --color-secondary: #F5A623;
+  --color-alert: #E5484D;
+  --color-text: #1A2B24;
+  --color-text-secondary: #5F7169;
 
-  --color-brand-50: #EFFAF7;
-  --color-brand-100: #D6F2EC;
-  --color-brand-200: #B0E5DB;
-  --color-brand-300: #7ED1C4;
-  --color-brand-500: #2FA99A;
-  --color-brand-600: #15867A;
-  --color-brand-700: #0F6E65;
-  --color-brand-800: #0C5953;
-  --color-brand-900: #094641;
+  /* ---- Escala primária (verde-sálvia) — mantém as classes brand-* usadas hoje ---- */
+  --color-brand-50: #EEF3F0;
+  --color-brand-100: #DDE8E2;
+  --color-brand-200: #BCD1C6;
+  --color-brand-300: #94B5A5;
+  --color-brand-400: #6E9983;
+  --color-brand-500: #4E826E; /* lighter */
+  --color-brand-600: #3D6B59; /* primary / sidebar */
+  --color-brand-700: #335A4B; /* hover */
+  --color-brand-800: #29483D;
+  --color-brand-900: #1F3930;
+  --color-brand-950: #14251F;
+
+  /* ---- Superfícies neutras (substituem bege/creme) ---- */
+  --color-warm: #FFFFFF;
+  --color-cream-50: #F4F6F5;
+  --color-cream-100: #EDF1EF;
+  --color-cream-200: #E6ECE9;
+  --color-cream-300: #D8E1DB;
+
+  /* ---- Paleta utility stone -> verde-neutro (texto/hierarquia) ---- */
+  --color-stone-50: #F6F8F7;
+  --color-stone-100: #EDF1EF;
+  --color-stone-200: #DDE4E0;
+  --color-stone-300: #C4D0C9;
+  --color-stone-400: #9BA9A2;
+  --color-stone-500: #5F7169; /* texto secundário */
+  --color-stone-600: #4A5A53;
+  --color-stone-700: #38483F;
+  --color-stone-800: #1A2B24; /* texto principal */
+  --color-stone-900: #14211B;
+  --color-stone-950: #0C1512;
+
+  /* ---- Paleta utility slate -> verde-neutro (idem, para telas que usam slate) ---- */
+  --color-slate-50: #F6F8F7;
+  --color-slate-100: #EDF1EF;
+  --color-slate-200: #DDE4E0;
+  --color-slate-300: #C4D0C9;
+  --color-slate-400: #9BA9A2;
+  --color-slate-500: #5F7169;
+  --color-slate-600: #4A5A53;
+  --color-slate-700: #38483F;
+  --color-slate-800: #1A2B24;
+  --color-slate-900: #14211B;
+  --color-slate-950: #0C1512;
+
+  /* ---- Âmbar secundário (estados de atenção/pendência) ---- */
+  --color-amber-400: #F2B705;
+  --color-amber-500: #F5A623;
+  --color-amber-600: #D98E1B;
+  --color-amber-700: #B27312;
+
+  /* ---- Sucesso/ativo: escala emerald-* redirecionada para os verdes sálvia (sem teal default) ---- */
+  --color-emerald-50: #EEF3F0;
+  --color-emerald-100: #DDE8E2;
+  --color-emerald-200: #BCD1C6;
+  --color-emerald-300: #94B5A5;
+  --color-emerald-400: #6E9983;
+  --color-emerald-500: #4E826E;
+  --color-emerald-600: #3D6B59;
+  --color-emerald-700: #335A4B;
+  --color-emerald-800: #29483D;
+  --color-emerald-900: #1F3930;
+  --color-emerald-950: #14251F;
+
+  /* ---- Alerta (vermelho) alinhado ao novo padrão ---- */
+  --color-red-500: #E5484D;
+  --color-red-600: #D13338;
 }
 
 body {
-  background-color: var(--color-warm);
-  color: #292524;
+  background-color: #FFFFFF;
+  color: var(--color-text);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
@@ -30,4 +95,21 @@ body {
 ::selection {
   background-color: var(--color-brand-100);
   color: var(--color-brand-900);
+}
+
+/* Scrollbar discreta e coerente com o novo visual */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-brand-300) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--color-brand-300);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
