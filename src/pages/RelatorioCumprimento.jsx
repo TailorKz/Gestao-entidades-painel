@@ -1,24 +1,24 @@
 import { useState, useEffect, useMemo, useRef, Fragment } from 'react';
 import {
-    FileText, Loader2, CalendarDays, Copy, Download, RefreshCw, AlertTriangle, Check,
-    Building2, Wallet, Calculator, Info, ChevronDown, ChevronUp, ClipboardList, Landmark,
+    FileText, Loader2, CalendarDays, Copy, Download, AlertTriangle, Check,
+    Building2, Wallet, Calculator, ClipboardList, Landmark, RotateCcw,
+    ChevronDown, ChevronUp, ListChecks, TableProperties, Info,
 } from 'lucide-react';
 import { api, obterMensagemErro } from '../services/api';
 import { categoriaQueryParam, getSetorAtivo, selecionarParcela, salvarParcelaLembrada } from '../services/setor';
-import { listarAcoesGerr } from '../services/acoesGerr';
 import { rotuloMeses } from '../services/meses';
 import {
-    toCents, formatCents, classificarAcao, agregarDespesas,
-    carregarConfig, salvarConfig, mesclarConfig, gerarRelatorio, metaDe, CAMPOS_META,
-    numeroPadraoRelatorio, STATUS_EXECUCAO_META, statusExecucaoDe,
+    toCents, formatCents, carregarConfig, salvarConfig, mesclarConfig,
+    calcularRelatorio, construirCorpoHTML, gerarRelatorioHTML, gerarRelatorioTexto,
+    CSS_RELATORIO, totalEstimativasCents,
 } from '../services/relatorioCumprimento';
 
 const heading = { fontFamily: "'Varela Round', sans-serif" };
 
-function Campo({ rotulo, valor, onChange, type = 'text', placeholder, multiline = false, hint }) {
+function Campo({ rotulo, valor, onChange, type = 'text', placeholder, multiline = false, hint, className = '' }) {
     const base = "w-full px-3 py-2 border border-cream-200 bg-white rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500";
     return (
-        <label className="block">
+        <label className={"block " + className}>
             <span className="block text-[11px] font-bold text-stone-600 uppercase mb-1">{rotulo}</span>
             {multiline ? (
                 <textarea
@@ -42,19 +42,34 @@ function Campo({ rotulo, valor, onChange, type = 'text', placeholder, multiline 
     );
 }
 
-const BADGE_TIPO = {
-    META: 'bg-emerald-100 text-emerald-700',
-    ADMINISTRATIVO: 'bg-amber-100 text-amber-700',
-    INDIRETO: 'bg-sky-100 text-sky-700',
-    OUTRAS: 'bg-stone-100 text-stone-500',
-};
+function SecaoCard({ icone, titulo, dica, children }) {
+    return (
+        <section className="bg-white border border-cream-200 shadow-sm rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-cream-200 bg-cream-50 flex items-center gap-2">
+                <span className="text-brand-700">{icone}</span>
+                <h3 style={heading} className="text-sm text-stone-800 font-bold uppercase tracking-wide">{titulo}</h3>
+                {dica && <span className="ml-auto text-[11px] text-stone-400 hidden sm:flex items-center gap-1"><Info className="w-3.5 h-3.5" /> {dica}</span>}
+            </div>
+            <div className="p-5">{children}</div>
+        </section>
+    );
+}
 
-const ROTULO_TIPO = {
-    META: 'Meta / Atividade',
-    ADMINISTRATIVO: 'Administrativo',
-    INDIRETO: 'Indireto',
-    OUTRAS: 'Sem ação',
-};
+async function obterLogoDataUri() {
+    try {
+        const res = await fetch('/logo-indaci.png');
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        return await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
+        });
+    } catch {
+        return null;
+    }
+}
 
 export default function RelatorioCumprimento() {
     const [parcelas, setParcelas] = useState([]);
@@ -62,61 +77,42 @@ export default function RelatorioCumprimento() {
 
     const [despesas, setDespesas] = useState([]);
     const [estimativas, setEstimativas] = useState([]);
-    const [acoesGerr, setAcoesGerr] = useState([]);
 
     const [carregandoParcelas, setCarregandoParcelas] = useState(true);
     const [carregandoDados, setCarregandoDados] = useState(false);
     const [erro, setErro] = useState('');
 
-    const [config, setConfig] = useState(null); // null = ainda não carregado
-    const [relatorioTexto, setRelatorioTexto] = useState('');
+    const [config, setConfig] = useState(null);
     const [copiado, setCopiado] = useState(false);
     const [expandirMeta, setExpandirMeta] = useState({});
+    const [expandirProjeto, setExpandirProjeto] = useState({});
 
-    const editouManualRef = useRef(false);
+    const previewRef = useRef(null);
 
     const tenantId = localStorage.getItem('tenantId') || '';
 
     // ------------------------------------------------------------------
     // Derivados
     // ------------------------------------------------------------------
-    const agreg = useMemo(() => agregarDespesas(despesas), [despesas]);
+    const resultado = useMemo(() => calcularRelatorio({ despesas, config }), [despesas, config]);
+
     const valorInicialCents = toCents(parcelaSelecionada?.valorInicial);
-    const saldoCalculadoCents = valorInicialCents - agreg.totalGeralCents;
+    const saldoCalculadoCents = valorInicialCents - resultado.totalGeralCents;
     const saldoAtualCents = toCents(parcelaSelecionada?.saldoAtual);
     const divergente = !!parcelaSelecionada && saldoCalculadoCents !== saldoAtualCents;
 
     const totalEstimadoCents = useMemo(
-        () => estimativas.reduce((acc, e) => acc + toCents(e.valor), 0),
+        () => totalEstimativasCents(estimativas),
         [estimativas]
     );
 
-    // Ações editáveis = união (ações GERR ordenadas) + grupos de despesas históricas.
-    const acoesEditaveis = useMemo(() => {
-        const nomes = [];
-        const vistos = new Set();
-        const ordenadas = [...acoesGerr].sort((a, b) => (a.posicao ?? 999) - (b.posicao ?? 999));
-        for (const a of ordenadas) {
-            const nome = (a.nome || '').trim();
-            if (nome && !vistos.has(nome)) { vistos.add(nome); nomes.push(nome); }
-        }
-        const grupos = [...agreg.metas, ...agreg.administrativo, ...agreg.indireto].filter((g) => g.nome);
-        for (const g of grupos) {
-            if (!vistos.has(g.nome)) { vistos.add(g.nome); nomes.push(g.nome); }
-        }
-        return nomes;
-    }, [acoesGerr, agreg]);
-
-    const grupoPorNome = useMemo(() => {
-        const m = new Map();
-        for (const g of [...agreg.metas, ...agreg.administrativo, ...agreg.indireto, ...agreg.outras]) {
-            if (g.nome) m.set(g.nome, g);
-        }
-        return m;
-    }, [agreg]);
+    const corpoHTML = useMemo(() => {
+        if (!config || !parcelaSelecionada) return '';
+        return construirCorpoHTML({ config, parcela: parcelaSelecionada, resultado, logoUrl: '/logo-indaci.png' });
+    }, [config, parcelaSelecionada, resultado]);
 
     // ------------------------------------------------------------------
-    // Carregamento das parcelas (espelha PrestacaoGestor + setor-changed)
+    // Carregamento das parcelas
     // ------------------------------------------------------------------
     const carregarParcelas = async () => {
         try {
@@ -148,38 +144,32 @@ export default function RelatorioCumprimento() {
     }, []);
 
     // ------------------------------------------------------------------
-    // Ao selecionar parcela: carrega config + dados e gera relatório uma vez.
+    // Ao selecionar parcela: carrega config + despesas.
     // ------------------------------------------------------------------
     useEffect(() => {
         /* eslint-disable react-hooks/set-state-in-effect */
         if (!parcelaSelecionada) {
             setConfig(null);
-            setRelatorioTexto('');
             setDespesas([]);
             setEstimativas([]);
-            setAcoesGerr([]);
             return;
         }
 
-        editouManualRef.current = false;
         setErro('');
         setCarregandoDados(true);
         setDespesas([]);
         setEstimativas([]);
-        setAcoesGerr([]);
 
-        // Config (síncrono) + sugestão de valor anual = soma das parcelas do fomento.
         const carregado = carregarConfig(tenantId, parcelaSelecionada.fomentoId, parcelaSelecionada.anoVigencia, parcelaSelecionada.categoria);
         let cfg = mesclarConfig(carregado, parcelaSelecionada.categoria);
-        if (!(cfg.valorAnual || '').toString().trim()) {
-            const somaAnual = parcelas
-                .filter((p) => p.fomentoId === parcelaSelecionada.fomentoId)
-                .reduce((acc, p) => acc + toCents(p.valorInicial), 0);
-            if (somaAnual > 0) cfg = { ...cfg, valorAnual: formatCents(somaAnual) };
-        }
-        // Objeto pré-preenchido (Cultura, sem objeto guardado): persiste o padrão para ficar editável e salvo.
-        const objetoGuardado = typeof carregado.objeto === 'string' ? carregado.objeto.trim() : '';
-        if (cfg.objeto && !objetoGuardado) {
+
+        // Primeira carga (ou formato antigo): usa o valor anual do Fomento
+        // (novo campo) como sugestão, caindo no padrão do modelo se ausente.
+        if (carregado._versao !== 2) {
+            const fomentoAnual = parcelaSelecionada.valorAnual;
+            if (fomentoAnual != null && toCents(fomentoAnual) > 0) {
+                cfg = { ...cfg, valorAnual: formatCents(toCents(fomentoAnual)) };
+            }
             salvarConfig(tenantId, parcelaSelecionada.fomentoId, parcelaSelecionada.anoVigencia, parcelaSelecionada.categoria, cfg);
         }
         setConfig(cfg);
@@ -188,21 +178,12 @@ export default function RelatorioCumprimento() {
         let ativo = true;
         Promise.all([
             api.get(`/despesas/parcela/${parcelaSelecionada.id}`),
-            api.get(`/estimativas/parcela/${parcelaSelecionada.id}`),
-            listarAcoesGerr(parcelaSelecionada.categoria, true).catch(() => []),
+            api.get(`/estimativas/parcela/${parcelaSelecionada.id}`).catch(() => ({ data: [] })),
         ])
-            .then(([resDespesas, resEstimativas, resAcoes]) => {
+            .then(([resDespesas, resEstimativas]) => {
                 if (!ativo) return;
-                const novasDespesas = resDespesas.data || [];
-                const novasEstimativas = resEstimativas.data || [];
-                setDespesas(novasDespesas);
-                setEstimativas(novasEstimativas);
-                setAcoesGerr(resAcoes || []);
-
-                const novaAgreg = agregarDespesas(novasDespesas);
-                const vInicial = toCents(parcelaSelecionada.valorInicial);
-                const saldoCalc = vInicial - novaAgreg.totalGeralCents;
-                                setRelatorioTexto(gerarRelatorio({ config: cfg, parcela: parcelaSelecionada, agreg: novaAgreg, saldoCalculadoCents: saldoCalc, estimativas: novasEstimativas }));
+                setDespesas(resDespesas.data || []);
+                setEstimativas(resEstimativas.data || []);
             })
             .catch((e) => {
                 if (!ativo) return;
@@ -217,7 +198,7 @@ export default function RelatorioCumprimento() {
     }, [parcelaSelecionada?.id]);
 
     // ------------------------------------------------------------------
-    // Persistência dos complementos
+    // Persistência
     // ------------------------------------------------------------------
     const persistir = (next) => {
         if (!parcelaSelecionada) return;
@@ -233,43 +214,78 @@ export default function RelatorioCumprimento() {
         });
     };
 
-    const atualizarMeta = (nomeAcao, patch) => {
+    const atualizarMeta = (indice, patch) => {
         setConfig((prev) => {
             if (!prev) return prev;
-            const metas = { ...(prev.metas || {}), [nomeAcao]: { ...(prev.metas?.[nomeAcao] || {}), ...patch } };
+            const metas = (prev.metas || []).map((m, i) => (i === indice ? { ...m, ...patch } : m));
             const next = { ...prev, metas };
             persistir(next);
             return next;
         });
     };
 
-    const alternarMeta = (nome) => setExpandirMeta((prev) => ({ ...prev, [nome]: !prev[nome] }));
-
-    const regenerar = () => {
-        if (!parcelaSelecionada || config == null) return;
-        setRelatorioTexto(gerarRelatorio({ config, parcela: parcelaSelecionada, agreg, saldoCalculadoCents, estimativas }));
-        editouManualRef.current = false;
+    const atualizarProjeto = (indice, patch) => {
+        setConfig((prev) => {
+            if (!prev) return prev;
+            const projetos = (prev.projetos || []).map((p, i) => (i === indice ? { ...p, ...patch } : p));
+            const next = { ...prev, projetos };
+            persistir(next);
+            return next;
+        });
     };
 
-    const copiar = async () => {
+    const alternarMeta = (i) => setExpandirMeta((prev) => ({ ...prev, [i]: !prev[i] }));
+    const alternarProjeto = (i) => setExpandirProjeto((prev) => ({ ...prev, [i]: !prev[i] }));
+
+    const restaurarPadroes = () => {
+        if (!parcelaSelecionada) return;
+        if (!window.confirm('Restaurar o modelo padrão? As edições feitas neste fomento/parcela serão substituídas pelos valores do modelo.')) return;
+        const novo = mesclarConfig({}, parcelaSelecionada.categoria);
+        setConfig(novo);
+        persistir(novo);
+    };
+
+    // ------------------------------------------------------------------
+    // Copiar para Word (rich HTML) com fallback execCommand.
+    // ------------------------------------------------------------------
+    const copiarParaWord = async () => {
+        if (!parcelaSelecionada || !config) return;
+        const logoUrl = (await obterLogoDataUri()) || `${window.location.origin}/logo-indaci.png`;
+        const html = gerarRelatorioHTML({ config, parcela: parcelaSelecionada, resultado, logoUrl });
+        const texto = gerarRelatorioTexto({ config, parcela: parcelaSelecionada, resultado });
+
         try {
-            await navigator.clipboard.writeText(relatorioTexto);
+            if (navigator.clipboard && window.ClipboardItem) {
+                const blobHtml = new Blob([html], { type: 'text/html' });
+                const blobTxt = new Blob([texto], { type: 'text/plain' });
+                await navigator.clipboard.write([new ClipboardItem({ 'text/html': blobHtml, 'text/plain': blobTxt })]);
+            } else {
+                throw new Error('ClipboardItem indisponível');
+            }
         } catch {
-            const ta = document.createElement('textarea');
-            ta.value = relatorioTexto;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand('copy');
-            document.body.removeChild(ta);
+            try {
+                const alvo = previewRef.current;
+                if (alvo) {
+                    const range = document.createRange();
+                    range.selectNodeContents(alvo);
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    document.execCommand('copy');
+                    sel.removeAllRanges();
+                }
+            } catch {
+                // fallback silencioso
+            }
         }
         setCopiado(true);
-        setTimeout(() => setCopiado(false), 2000);
+        setTimeout(() => setCopiado(false), 2200);
     };
 
-    const baixar = () => {
-        const blob = new Blob([relatorioTexto], { type: 'text/plain;charset=utf-8' });
+    const baixarTxt = () => {
+        if (!parcelaSelecionada || !config) return;
+        const texto = gerarRelatorioTexto({ config, parcela: parcelaSelecionada, resultado });
+        const blob = new Blob([texto], { type: 'text/plain;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -285,14 +301,13 @@ export default function RelatorioCumprimento() {
     // ------------------------------------------------------------------
     return (
         <div className="flex flex-col max-w-6xl w-full mx-auto p-6 lg:p-10 space-y-6">
-            {/* Cabeçalho */}
             <div>
                 <h1 style={heading} className="text-xl text-stone-900 font-bold flex items-center gap-2">
                     <FileText className="w-6 h-6 text-brand-700" /> Relatório de Cumprimento
                 </h1>
                 <p className="text-sm text-stone-500 mt-1">
-                    Selecione uma parcela para gerar o relatório de execução e cumprimento do objeto. Os valores são
-                    calculados a partir das despesas lançadas; os dados complementares ficam salvos no seu navegador e podem ser editados.
+                    Reproduz o modelo oficial em tabelas. Selecione a parcela, confira os valores calculados e use
+                    <strong> Copiar para Word</strong> para colar (Ctrl+V) preservando as tabelas. Os dados do modelo ficam salvos no seu navegador e podem ser editados.
                 </p>
             </div>
 
@@ -301,7 +316,6 @@ export default function RelatorioCumprimento() {
                 <h2 className="text-sm font-bold text-brand-700 uppercase tracking-widest mb-3 flex items-center gap-2">
                     <CalendarDays className="w-4 h-4" /> Parcela
                 </h2>
-
                 {carregandoParcelas ? (
                     <div className="flex items-center gap-2 text-stone-500 text-sm py-2">
                         <Loader2 className="w-4 h-4 animate-spin" /> Carregando parcelas...
@@ -338,7 +352,7 @@ export default function RelatorioCumprimento() {
                     {/* Resumo financeiro */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <ResumoCard icone={<Wallet className="w-4 h-4" />} rotulo="Valor repassado" valor={formatCents(valorInicialCents)} />
-                        <ResumoCard icone={<Calculator className="w-4 h-4" />} rotulo="Total aplicado" valor={formatCents(agreg.totalGeralCents)} destaque />
+                        <ResumoCard icone={<Calculator className="w-4 h-4" />} rotulo="Total aplicado" valor={formatCents(resultado.totalGeralCents)} destaque />
                         <ResumoCard
                             icone={<Landmark className="w-4 h-4" />}
                             rotulo="Saldo restante"
@@ -359,197 +373,183 @@ export default function RelatorioCumprimento() {
                         </div>
                     )}
 
-                    {/* Dados complementares (editáveis) */}
-                    <section className="bg-white border border-cream-200 shadow-sm rounded-2xl overflow-hidden">
-                        <div className="px-5 py-4 border-b border-cream-200 bg-cream-50 flex items-center gap-2">
-                            <Building2 className="w-5 h-5 text-brand-700" />
-                            <h3 style={heading} className="text-sm text-stone-800 font-bold uppercase tracking-wide">Dados Complementares</h3>
-                            <span className="ml-auto text-[11px] text-stone-400 flex items-center gap-1">
-                                <Info className="w-3.5 h-3.5" /> Salvos no navegador (por entidade e fomento)
-                            </span>
-                        </div>
-
-                        <div className="p-5">
-                            {config == null ? (
-                                <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
-                                    <Loader2 className="w-4 h-4 animate-spin" /> Carregando configuração...
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <Campo rotulo="Organização" valor={config.nomeOrganizacao} onChange={(v) => atualizarConfig({ nomeOrganizacao: v })} />
-                                    <Campo rotulo="CNPJ" valor={config.cnpj} onChange={(v) => atualizarConfig({ cnpj: v })} placeholder="00.000.000/0000-00" />
-                                    <Campo rotulo="Nº Termo de Fomento" valor={config.termoFomento} onChange={(v) => atualizarConfig({ termoFomento: v })} placeholder="Ex: 002/2026" />
-                                    <Campo
-                                        rotulo="Número do relatório no título (opcional)"
-                                        valor={config.numeroRelatorio}
-                                        onChange={(v) => atualizarConfig({ numeroRelatorio: v })}
-                                        placeholder={numeroPadraoRelatorio(parcelaSelecionada)}
-                                        hint={`Vazio usa o padrão da parcela${numeroPadraoRelatorio(parcelaSelecionada) ? `: ${numeroPadraoRelatorio(parcelaSelecionada)}` : ''}.`}
-                                    />
-                                    <Campo rotulo="Valor anual do repasse (R$)" valor={config.valorAnual} onChange={(v) => atualizarConfig({ valorAnual: v })} hint="Sugestão: soma das parcelas deste fomento — editável." />
-                                    <div className="md:col-span-2">
-                                        <Campo rotulo="Projeto" valor={config.projeto} onChange={(v) => atualizarConfig({ projeto: v })} />
-                                    </div>
-                                    <div className="md:col-span-2">
-                                        <Campo rotulo="Descrição do Objeto" valor={config.objeto} onChange={(v) => atualizarConfig({ objeto: v })} multiline placeholder="Descreva o objeto do instrumento (ex.: execução de projetos artísticos, culturais e desportivos...)" />
-                                    </div>
-                                    <Campo rotulo="Data do repasse" valor={config.dataRepasse} onChange={(v) => atualizarConfig({ dataRepasse: v })} placeholder="DD/MM/AAAA" />
-                                    <Campo rotulo="Data do encerramento" valor={config.dataEncerramento} onChange={(v) => atualizarConfig({ dataEncerramento: v })} placeholder="DD/MM/AAAA" />
-                                    <Campo rotulo="Local do encerramento" valor={config.localEncerramento} onChange={(v) => atualizarConfig({ localEncerramento: v })} />
-                                    <Campo rotulo="Município" valor={config.municipio} onChange={(v) => atualizarConfig({ municipio: v })} />
-                                </div>
-                            )}
-                        </div>
-                    </section>
-
-                    {/* Meta física por ação */}
-                    <section className="bg-white border border-cream-200 shadow-sm rounded-2xl overflow-hidden">
-                        <div className="px-5 py-4 border-b border-cream-200 bg-cream-50 flex items-center gap-2">
-                            <ClipboardList className="w-5 h-5 text-brand-700" />
-                            <h3 style={heading} className="text-sm text-stone-800 font-bold uppercase tracking-wide">Metas e Atividades (meta física)</h3>
-                        </div>
-
-                        <div className="p-5">
-                            {carregandoDados ? (
-                                <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
-                                    <Loader2 className="w-4 h-4 animate-spin" /> Carregando despesas e ações...
-                                </div>
-                            ) : acoesEditaveis.length === 0 ? (
-                                <p className="text-sm text-stone-500 text-center py-6">
-                                    Nenhuma ação cadastrada nem despesa classificada nesta parcela.
+                    {resultado.revisar.length > 0 && (
+                        <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-xl">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <div className="flex-1">
+                                <p className="font-bold mb-1">
+                                    {resultado.revisar.length} despesa(s) sem projeto identificado — R$ {formatCents(resultado.revisarCents)}.
                                 </p>
-                            ) : (
-                                <ul className="space-y-3">
-                                    {acoesEditaveis.map((nome) => {
-                                        const grupo = grupoPorNome.get(nome);
-                                        const tipo = grupo ? grupo.tipo : classificarAcao(nome);
-                                        const meta = metaDe(config, nome);
-                                        const aberto = !!expandirMeta[nome];
-                                        return (
-                                            <li key={nome} className="border border-cream-200 rounded-xl overflow-hidden">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => alternarMeta(nome)}
-                                                    className="w-full flex items-center gap-3 px-4 py-3 bg-cream-50/60 hover:bg-cream-100 transition-colors text-left"
-                                                >
-                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${BADGE_TIPO[tipo] || BADGE_TIPO.META}`}>
-                                                        {ROTULO_TIPO[tipo] || ROTULO_TIPO.META}
-                                                    </span>
-                                                    <span className="flex-1 text-sm font-semibold text-stone-800">{nome}</span>
-                                                    {grupo && (
-                                                        <span className="text-xs text-stone-500 whitespace-nowrap">
-                                                            Despesas: R$ {formatCents(grupo.totalCents)}
-                                                            {grupo.count > 0 ? ` · ${grupo.count} lanç.` : ''}
-                                                        </span>
-                                                    )}
-                                                    {aberto ? <ChevronUp className="w-4 h-4 text-stone-400" /> : <ChevronDown className="w-4 h-4 text-stone-400" />}
-                                                </button>
-
-                                                {aberto && (
-                                                    <div className="p-4 border-t border-cream-200 space-y-4">
-                                                        <label className="block md:w-1/2">
-                                                            <span className="block text-[11px] font-bold text-stone-600 uppercase mb-1">Meta executada?</span>
-                                                            <select
-                                                                className="w-full px-3 py-2 border border-cream-200 bg-white rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500"
-                                                                value={statusExecucaoDe(config, nome)}
-                                                                onChange={(e) => atualizarMeta(nome, { metaExecutada: e.target.value })}
-                                                            >
-                                                                {STATUS_EXECUCAO_META.map((s) => (
-                                                                    <option key={s.valor} value={s.valor}>{s.rotulo}</option>
-                                                                ))}
-                                                            </select>
-                                                            <span className="block text-[11px] text-stone-400 mt-1">
-                                                                Informe a situação confirmada. As despesas lançadas não comprovam a execução física.
-                                                            </span>
-                                                        </label>
-                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                            {CAMPOS_META.map((campo) => (
-                                                                <Campo
-                                                                    key={campo.chave}
-                                                                    rotulo={campo.rotulo}
-                                                                    valor={meta[campo.chave]}
-                                                                    onChange={(v) => atualizarMeta(nome, { [campo.chave]: v })}
-                                                                    multiline={campo.chave === 'objetivo' || campo.chave === 'resultadoJustificativa'}
-                                                                />
-                                                            ))}
-                                                        </div>
-
-                                                        {grupo && grupo.instrutores.length > 0 && (
-                                                            <div className="bg-cream-50 border border-cream-200 rounded-xl p-3">
-                                                                <p className="text-[11px] font-bold text-stone-600 uppercase mb-1.5">Favorecidos / Instrutores (apuração automática)</p>
-                                                                <ul className="space-y-1">
-                                                                    {grupo.instrutores.map((f) => (
-                                                                        <li key={(f.nome || 'sem') + f.totalCents} className="flex items-center justify-between gap-2 text-sm text-stone-700">
-                                                                            <span className="truncate min-w-0">
-                                                                                <span className={`inline-block w-16 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full mr-1.5 ${f.ehInstrutor ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-100 text-stone-500'}`}>
-                                                                                    {f.ehInstrutor ? 'Professor' : 'Favorecido'}
-                                                                                </span>
-                                                                                {f.nome || 'Sem favorecido'}
-                                                                            </span>
-                                                                            <span className="font-semibold whitespace-nowrap">
-                                                                                R$ {formatCents(f.totalCents)}
-                                                                                {f.count > 1 ? ` (${f.count}x)` : ''}
-                                                                            </span>
-                                                                        </li>
-                                                                    ))}
-                                                                </ul>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
-                            )}
+                                <p className="text-xs text-red-600">
+                                    Ajuste o professor/ação do lançamento para que o valor seja atribuído automaticamente. Enquanto isso, elas aparecem como "A REVISAR".
+                                </p>
+                            </div>
                         </div>
-                    </section>
+                    )}
 
-                    {/* Saída do relatório */}
+                    {/* Dados complementares */}
+                    <SecaoCard icone={<Building2 className="w-5 h-5" />} titulo="Dados Complementares" dica="Salvos no navegador (por entidade e fomento)">
+                        {config == null ? (
+                            <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
+                                <Loader2 className="w-4 h-4 animate-spin" /> Carregando configuração...
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <Campo rotulo="Organização" valor={config.nomeOrganizacao} onChange={(v) => atualizarConfig({ nomeOrganizacao: v })} />
+                                <Campo rotulo="CNPJ" valor={config.cnpj} onChange={(v) => atualizarConfig({ cnpj: v })} placeholder="00.000.000/0000-00" />
+                                <Campo rotulo="Nº Termo de Fomento" valor={config.termoFomento} onChange={(v) => atualizarConfig({ termoFomento: v })} placeholder="Ex: 002/2026" />
+                                <Campo rotulo="Número do relatório no título" valor={config.numeroRelatorio} onChange={(v) => atualizarConfig({ numeroRelatorio: v })} placeholder="Ex: 003/2026" />
+                                <Campo rotulo="Valor anual do repasse (R$)" valor={config.valorAnual} onChange={(v) => atualizarConfig({ valorAnual: v })} hint="Padrão do modelo: 472.300,00 (editável)." />
+                                <Campo rotulo="Total anual previsto na tabela 2 (R$)" valor={config.totalAnualPrevisto} onChange={(v) => atualizarConfig({ totalAnualPrevisto: v })} hint="Padrão do modelo: 435.424,00 (editável)." />
+                                <div className="md:col-span-2">
+                                    <Campo rotulo="Projeto" valor={config.projeto} onChange={(v) => atualizarConfig({ projeto: v })} />
+                                </div>
+                                <div className="md:col-span-2">
+                                    <Campo rotulo="Descrição do Objeto" valor={config.objeto} onChange={(v) => atualizarConfig({ objeto: v })} multiline />
+                                </div>
+                                <Campo rotulo="Data do repasse" valor={config.dataRepasse} onChange={(v) => atualizarConfig({ dataRepasse: v })} placeholder="DD/MM/AAAA" />
+                                <Campo rotulo="Data do encerramento" valor={config.dataEncerramento} onChange={(v) => atualizarConfig({ dataEncerramento: v })} placeholder="Ex: 21 de setembro de 2026" />
+                                <Campo rotulo="Local do encerramento" valor={config.localEncerramento} onChange={(v) => atualizarConfig({ localEncerramento: v })} />
+                                <Campo rotulo="Município" valor={config.municipio} onChange={(v) => atualizarConfig({ municipio: v })} />
+                                <div className="md:col-span-2 flex justify-end">
+                                    <button
+                                        onClick={restaurarPadroes}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cream-300 bg-white text-stone-500 text-xs font-semibold hover:bg-cream-50 transition-colors"
+                                    >
+                                        <RotateCcw className="w-3.5 h-3.5" /> Restaurar padrões do modelo
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </SecaoCard>
+
+                    {/* Metas */}
+                    <SecaoCard icone={<ListChecks className="w-5 h-5" />} titulo="Metas (Tabela 1)">
+                        {config == null || carregandoDados ? (
+                            <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
+                                <Loader2 className="w-4 h-4 animate-spin" /> Carregando...
+                            </div>
+                        ) : (config.metas || []).length === 0 ? (
+                            <p className="text-sm text-stone-500 text-center py-6">Nenhuma meta configurada para este setor.</p>
+                        ) : (
+                            <ul className="space-y-3">
+                                {(config.metas || []).map((m, i) => {
+                                    const aberto = !!expandirMeta[i];
+                                    return (
+                                        <li key={m.id || i} className="border border-cream-200 rounded-xl overflow-hidden">
+                                            <button
+                                                type="button"
+                                                onClick={() => alternarMeta(i)}
+                                                className="w-full flex items-center gap-3 px-4 py-3 bg-cream-50/60 hover:bg-cream-100 transition-colors text-left"
+                                            >
+                                                <span className="flex-1 text-sm font-semibold text-stone-800">{m.titulo}</span>
+                                                <span className="text-xs text-stone-500 whitespace-nowrap">
+                                                    Executado: R$ {formatCents(resultado.metasExecutado[i] ?? 0)}
+                                                </span>
+                                                {aberto ? <ChevronUp className="w-4 h-4 text-stone-400" /> : <ChevronDown className="w-4 h-4 text-stone-400" />}
+                                            </button>
+                                            {aberto && (
+                                                <div className="p-4 border-t border-cream-200 space-y-4">
+                                                    <Campo rotulo="Título da meta" valor={m.titulo} onChange={(v) => atualizarMeta(i, { titulo: v })} />
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <Campo rotulo="Indicador físico (unidade)" valor={m.unidade} onChange={(v) => atualizarMeta(i, { unidade: v })} />
+                                                        <Campo rotulo="Valor previsto anual (R$)" valor={m.valorAnual} onChange={(v) => atualizarMeta(i, { valorAnual: v })} />
+                                                    </div>
+                                                    <Campo rotulo="Meta executada (SIM / NÃO / Justificativa/Observação)" valor={m.justificativa} onChange={(v) => atualizarMeta(i, { justificativa: v })} multiline />
+                                                </div>
+                                            )}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </SecaoCard>
+
+                    {/* Projetos */}
+                    <SecaoCard icone={<TableProperties className="w-5 h-5" />} titulo="Plano de Aplicação — Projetos (Tabela 2)">
+                        {config == null || carregandoDados ? (
+                            <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
+                                <Loader2 className="w-4 h-4 animate-spin" /> Carregando...
+                            </div>
+                        ) : (config.projetos || []).length === 0 ? (
+                            <p className="text-sm text-stone-500 text-center py-6">Nenhum projeto configurado para este setor.</p>
+                        ) : (
+                            <ul className="space-y-3">
+                                {(config.projetos || []).map((p, i) => {
+                                    const aberto = !!expandirProjeto[i];
+                                    return (
+                                        <li key={p.id || i} className="border border-cream-200 rounded-xl overflow-hidden">
+                                            <button
+                                                type="button"
+                                                onClick={() => alternarProjeto(i)}
+                                                className="w-full flex items-center gap-3 px-4 py-3 bg-cream-50/60 hover:bg-cream-100 transition-colors text-left"
+                                            >
+                                                <span className="flex-1 text-sm font-semibold text-stone-800 truncate">{p.projeto}</span>
+                                                <span className="text-xs text-stone-500 whitespace-nowrap">
+                                                    Executado: R$ {formatCents(resultado.projetosExecutado[i] ?? 0)}
+                                                </span>
+                                                {aberto ? <ChevronUp className="w-4 h-4 text-stone-400" /> : <ChevronDown className="w-4 h-4 text-stone-400" />}
+                                            </button>
+                                            {aberto && (
+                                                <div className="p-4 border-t border-cream-200 space-y-4">
+                                                    <Campo rotulo="Projeto" valor={p.projeto} onChange={(v) => atualizarProjeto(i, { projeto: v })} />
+                                                    <Campo rotulo="Meta / Descrição" valor={p.meta} onChange={(v) => atualizarProjeto(i, { meta: v })} multiline />
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <Campo rotulo="Valor previsto mensal (R$)" valor={p.mensal} onChange={(v) => atualizarProjeto(i, { mensal: v })} />
+                                                        <Campo rotulo="Valor previsto anual (R$)" valor={p.anual} onChange={(v) => atualizarProjeto(i, { anual: v })} />
+                                                    </div>
+                                                    <Campo rotulo="Professor / Contrato" valor={p.professor} onChange={(v) => atualizarProjeto(i, { professor: v })} />
+                                                    <Campo rotulo="Resultado / Justificativa" valor={p.resultado} onChange={(v) => atualizarProjeto(i, { resultado: v })} multiline />
+                                                </div>
+                                            )}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </SecaoCard>
+
+                    {/* Pré-visualização e cópia */}
                     <section className="bg-white border border-cream-200 shadow-sm rounded-2xl overflow-hidden">
                         <div className="px-5 py-4 border-b border-cream-200 bg-cream-50 flex flex-wrap items-center gap-2">
                             <FileText className="w-5 h-5 text-brand-700" />
-                            <h3 style={heading} className="text-sm text-stone-800 font-bold uppercase tracking-wide">Texto do Relatório</h3>
+                            <h3 style={heading} className="text-sm text-stone-800 font-bold uppercase tracking-wide">Pré-visualização (paisagem A4)</h3>
                             <div className="ml-auto flex items-center gap-2">
                                 <button
-                                    onClick={regenerar}
+                                    onClick={copiarParaWord}
                                     disabled={carregandoDados || config == null}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cream-300 bg-white text-stone-600 text-xs font-semibold hover:bg-cream-50 transition-colors disabled:opacity-50"
-                                    title="Regenerar o texto a partir dos dados e complementos"
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold transition-colors disabled:opacity-50"
                                 >
-                                    <RefreshCw className="w-3.5 h-3.5" /> Regenerar
+                                    {copiado ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                                    {copiado ? 'Copiado!' : 'Copiar para Word'}
                                 </button>
                                 <button
-                                    onClick={copiar}
-                                    disabled={!relatorioTexto}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cream-300 bg-white text-stone-600 text-xs font-semibold hover:bg-cream-50 transition-colors disabled:opacity-50"
+                                    onClick={baixarTxt}
+                                    disabled={carregandoDados || config == null}
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cream-300 bg-white text-stone-600 text-sm font-semibold hover:bg-cream-50 transition-colors disabled:opacity-50"
                                 >
-                                    {copiado ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                                    {copiado ? 'Copiado' : 'Copiar'}
-                                </button>
-                                <button
-                                    onClick={baixar}
-                                    disabled={!relatorioTexto}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                                >
-                                    <Download className="w-3.5 h-3.5" /> Baixar .txt
+                                    <Download className="w-4 h-4" /> .txt
                                 </button>
                             </div>
                         </div>
-
-                        <div className="p-5">
-                            {carregandoDados ? (
+                        <div className="p-4 bg-stone-100">
+                            <div className="text-[11px] text-stone-500 mb-2">
+                                Após copiar, abra o Word e pressione <strong>Ctrl+V</strong>. As tabelas e bordas são preservadas.
+                            </div>
+                            {carregandoDados || config == null ? (
                                 <div className="flex items-center gap-2 text-stone-500 text-sm py-8 justify-center">
                                     <Loader2 className="w-4 h-4 animate-spin" /> Gerando relatório...
                                 </div>
                             ) : (
-                                <textarea
-                                    value={relatorioTexto}
-                                    onChange={(e) => { setRelatorioTexto(e.target.value); editouManualRef.current = true; }}
-                                    spellCheck={false}
-                                    className="w-full min-h-[460px] p-4 border border-cream-200 rounded-xl text-sm leading-relaxed font-mono text-stone-800 bg-white outline-none focus:ring-2 focus:ring-brand-500/40 resize-y"
-                                    placeholder="Selecione uma parcela para gerar o relatório."
-                                />
+                                <div className="bg-white shadow-sm rounded-xl overflow-x-auto">
+                                    <style>{CSS_RELATORIO}</style>
+                                    <div
+                                        ref={previewRef}
+                                        className="report-preview px-6 py-6 min-w-[820px]"
+                                        style={{ fontFamily: "Arial, Calibri, 'Segoe UI', sans-serif", fontSize: '10pt', color: '#000' }}
+                                        dangerouslySetInnerHTML={{ __html: corpoHTML }}
+                                    />
+                                </div>
                             )}
                         </div>
                     </section>

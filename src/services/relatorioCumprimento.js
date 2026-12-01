@@ -1,6 +1,8 @@
 // Serviço do "Relatório de Cumprimento".
-// Agrupa lógica pura (moeda, classificação, agregação), persistência no navegador
-// e geração do texto do relatório. Sem efeitos colaterais além do localStorage.
+// Reúne lógica pura (moeda, normalização, classificação), o template fiel ao
+// modelo oficial (7 metas + 14 projetos), a atribuição de despesas por
+// professor/ação, a persistência no navegador e a produção do HTML/txt do
+// relatório. Sem efeitos colaterais além do localStorage.
 
 // ---------------------------------------------------------------------------
 // Moeda — precisão em centavos (inteiros), evita erro de ponto flutuante.
@@ -26,18 +28,33 @@ export function formatMoeda(valor) {
 }
 
 // ---------------------------------------------------------------------------
-// Classificação de ações por nome (custos indiretos / administrativos / metas).
+// Normalização de texto (remove acento, caixa baixa, espaços duplicados).
+// Usada no casamento EXATO de nomes de instrutores (sem includes parcial).
 // ---------------------------------------------------------------------------
-export function classificarAcao(nome) {
-    const n = String(nome || '').toLowerCase();
-    if (/indirect|indiret/.test(n)) return 'INDIRETO';
-    if (/administrativ|gest[aã]o/.test(n)) return 'ADMINISTRATIVO';
-    return 'META';
+export function normalizarTexto(valor) {
+    return String(valor ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 // ---------------------------------------------------------------------------
-// Agregação das despesas por ação (nome) e, dentro de cada ação, por instrutor.
-// Grupos sem ação vinculada vão para "Outras despesas".
+// Classificação de ações por nome (custos indiretos / administrativos / metas).
+// ---------------------------------------------------------------------------
+export function classificarAcao(nome) {
+    const n = normalizarTexto(nome);
+    if (/indirect|indiret/.test(n)) return 'INDIRETO';
+    if (/administrativ|gest[aa]o/.test(n)) return 'ADMINISTRATIVO';
+    return 'META';
+}
+
+export const REGEX_ADMIN = /administrativ|gest[aa]o/;
+export const REGEX_INDIRETO = /indirect|indiret/;
+
+// ---------------------------------------------------------------------------
+// Agregação genérica de despesas (mantida para compatibilidade / resumo).
 // ---------------------------------------------------------------------------
 export function agregarDespesas(despesas) {
     const grupos = new Map();
@@ -103,7 +120,6 @@ export function agregarDespesas(despesas) {
     };
 }
 
-// Soma das estimativas cadastradas por parcela, em centavos (inteiros).
 export function totalEstimativasCents(estimativas) {
     return (estimativas || []).reduce((acc, e) => acc + toCents(e?.valor), 0);
 }
@@ -123,7 +139,6 @@ export function carregarConfig(tenantId, fomentoId, anoVigencia, categoria) {
         if (!raw) return {};
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-        if (!parsed.metas || typeof parsed.metas !== 'object' || Array.isArray(parsed.metas)) parsed.metas = {};
         return parsed;
     } catch {
         return {};
@@ -138,250 +153,687 @@ export function salvarConfig(tenantId, fomentoId, anoVigencia, categoria, config
     }
 }
 
+// ---------------------------------------------------------------------------
+// Template oficial (Cultura). Valores "previstos" são defaults do modelo;
+// apenas os valores "executados" são calculados a partir das despesas.
+// ---------------------------------------------------------------------------
+export const CNPJ_INDACI = '05.758.675/0001-18';
+
 export const OBJETO_PADRAO_CULTURA =
     'Organização e desenvolvimento das atividades artísticas, culturais e desportivas em parceria com o município com oficinas de violão onde o aluno começa do básico até o avançado, banda municipal onde tem a oportunidade de aprender vários instrumentos bem como de sopro, oficina de gaita na qual aprende a dedilhar os dedos e compor arranjos musicais, coral infanto Juvenil proporciona a crianças e adolescentes que se soltem e aprendem as técnicas e a forma correta de usufruir da sua voz, coral Adulto faz-se necessário para que nossos munícipes trabalhem a voz, a respiração e soltar as emoções, a dança é uma ótima aliada do bem-estar, autoestima e saúde.';
 
+// 7 grupos fixos de metas (Tabela 1). `professores` (normalizados) determina o
+// grupo unívoco; `tipo` ADMIN/INDIRETO usa palavra-chave da ação.
+export const METAS_TEMPLATE = [
+    {
+        id: 'meta-danca',
+        titulo: '1 – Atividades de dança',
+        unidade: 'UN/02',
+        valorAnual: '52.000,00',
+        professores: ['marcos adam', 'juliane jantsch'],
+        justificativa: 'Sim, executado por Marcos Adam e Juliane Jantsch;',
+    },
+    {
+        id: 'meta-canto',
+        titulo: '2 – Atividades de Canto Coral',
+        unidade: 'UN /03',
+        valorAnual: '110.000,00',
+        professores: ['felipe babick', 'luis sehn', 'tonico wolfart'],
+        justificativa: 'Sim – Executado por Felipe Babick, Luis Sehn e Tonico Wolfart',
+    },
+    {
+        id: 'meta-admin',
+        titulo: '3 – Despesas Administrativas e Gestão',
+        unidade: 'UN/01',
+        valorAnual: '25.000,00',
+        tipo: 'ADMIN',
+        professores: [],
+        justificativa: '',
+    },
+    {
+        id: 'meta-escola',
+        titulo: '4 – Escola de Música',
+        unidade: 'UN/04',
+        valorAnual: '169.000,00',
+        professores: ['alan junior mayer', 'felipe borba', 'fernando borba', 'jonathan kich leite'],
+        justificativa: 'Sim – executado Alan Mayer, Felipe Borba, Fernando Borda e Jonathan Leite;',
+    },
+    {
+        id: 'meta-indireto',
+        titulo: '5 – Despesas Indiretas',
+        unidade: 'UN/01',
+        valorAnual: '36.000,00',
+        tipo: 'INDIRETO',
+        professores: [],
+        justificativa: '/',
+    },
+    {
+        id: 'meta-grupo-musica',
+        titulo: '6 – Atividades Grupo de Música',
+        unidade: 'UN/02',
+        valorAnual: '75.000,00',
+        professores: ['jonathan leite', 'darlei bienert'],
+        justificativa: 'Sim, executado por Jonathan Leite e Darlei Bienert;',
+    },
+    {
+        id: 'meta-movimento',
+        titulo: '7- Movimento Cultural',
+        unidade: 'UN/01',
+        valorAnual: '5.300,00',
+        professores: ['rogerio kochhann'],
+        justificativa: 'Sim, executado por Rogério Kochhann',
+    },
+];
+
+// 14 linhas do plano de aplicação (Tabela 2). `professores`/`keywords`
+// (normalizados) são metadados de casamento; `keywords` desambigua professores
+// que figuram em mais de uma linha (Felipe Babick, Luís Sehn).
+export const PROJETOS_TEMPLATE = [
+    {
+        id: 'p-ctg',
+        projeto: 'Professor de Dança para o Centro de Tradições Gaúchas - CTG',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes e adultos do município, consistindo na prestação de serviços de instrutor e coordenador do CTG, ministrando aulas teóricas e práticas com carga horária de 20 horas semanais.',
+        mensal: '2.355,00',
+        anual: '25.905,00',
+        professor: 'Marcos Adam – Contrato n.015/2026',
+        resultado: 'O projeto atendeu em torno de 25 alunos, foram apresentadas lista de presença, relatório e fotos que comprovam as aulas. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['marcos adam'],
+        keywords: [],
+    },
+    {
+        id: 'p-alemas',
+        projeto: 'Professor de Dança para o grupo de danças Alemãs',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes e adultos do município, ministrando aulas teóricas e práticas com carga horaria de 10 horas semanais.',
+        mensal: '2.355,00',
+        anual: '38.500,00',
+        professor: 'Juliane Jantsch – Contrato n. 013/2026',
+        resultado: 'O projeto atendeu em torno de 24 alunos. Foi apresentada lista de presença e fotos. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['juliane jantsch'],
+        keywords: [],
+    },
+    {
+        id: 'p-gaita',
+        projeto: 'Professor de música para aulas de gaita',
+        meta: 'O projeto tem por objetivo atender as crianças, adolescentes e adultos do município, dos fundamentos básicos ao avançado, com carga horária de 10 horas semanais',
+        mensal: '3.000,00',
+        anual: '33.000,00',
+        professor: 'Alan Junior Mayer – Contrato n. 006/2026',
+        resultado: 'O projeto atendeu em torno de 16 alunos, conforme demonstrado na lista de presenças, também apresentou foto que comprova a execução das aulas. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['alan junior mayer'],
+        keywords: [],
+    },
+    {
+        id: 'p-orquestra',
+        projeto: 'Professor/maestro/regente para aulas de Orquestra',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes e adultos do município, com uma carga horária de 8 horas semanais',
+        mensal: '3.500,00',
+        anual: '38.500,00',
+        professor: 'Jonathan Leite – Contrato N. 008/2026',
+        resultado: 'O projeto de orquestra atendeu em torno de 12 alunos, conforme lista de presenças, relatório e fotos.',
+        professores: ['jonathan leite'],
+        keywords: [],
+    },
+    {
+        id: 'p-coral-infanto',
+        projeto: 'Professor/maestro/regente de música para aulas do coral Infanto',
+        meta: 'O projeto tem por objetivo atender crianças e adolescentes do município de Iporã do Oeste, com uma carga horária de 04 horas semanais',
+        mensal: '1.631,00',
+        anual: '17.941,00',
+        professor: 'Felipe Babick – Contrato N. 001/2026',
+        resultado: 'O projeto atendeu em torno de 32 alunos, conforme demonstrado na lista de presenças, também contém foto, consideramos que o objetivo foi atendido. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['felipe babick'],
+        keywords: ['infanto'],
+    },
+    {
+        id: 'p-coral-quilombo',
+        projeto: 'Professor/maestro/regente de música para aulas do coral da Linha Quilombo e São Lourenço',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes e adultos do município. Instrutor, regente e maestro do Coral com uma carga horária de 08 horas semanais',
+        mensal: '3.262,00',
+        anual: '35.882,00',
+        professor: 'Tonico Wolfart – Contrato N. 017/2026',
+        resultado: 'O projeto atendeu 22 alunos em São Lourenço e 17 alunos em Quilombo, contém lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido, a meta cumprida.',
+        professores: ['tonico wolfart'],
+        keywords: [],
+    },
+    {
+        id: 'p-coral-monte-maria',
+        projeto: 'Professor/maestro/regente de música para aulas do coral da Linha Monte Maria',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes do município, com uma carga horaria de 04 horas semanais',
+        mensal: '1.631,00',
+        anual: '17.941,00',
+        professor: 'Felipe Babick – Contrato N. 001/2026',
+        resultado: 'O projeto atendeu 16 alunos, conforme lista de presenças, relatório e fotos. Sim, consideramos que o objetivo foi atendido, a meta cumprida.',
+        professores: ['felipe babick'],
+        keywords: ['monte maria'],
+    },
+    {
+        id: 'p-coral-cidade',
+        projeto: 'Professor/maestro/regente de música para aulas do coral da Cidade Iporã do Oeste',
+        meta: 'O projeto tem por objetivo atender adolescentes e adultos do município, com uma carga horária de 04 horas semanais',
+        mensal: '1.631,00',
+        anual: '17.941,00',
+        professor: 'Luís Sehn – Contrato n. 007/2026',
+        resultado: 'O projeto atendeu 32 alunos, contem lista de presença e foto que comprova a execução objeto. Sim, consideramos que o objetivo foi atingido.',
+        professores: ['luis sehn'],
+        keywords: ['cidade'],
+    },
+    {
+        id: 'p-coral-macucozinho',
+        projeto: 'Professor/maestro/regente de música para aulas do coral da Linha Macucozinho',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes do município, com uma carga horária de 04 horas semanais',
+        mensal: '1.631,00',
+        anual: '17.941,00',
+        professor: 'Luís Sehn – Contrato n. 007/2026',
+        resultado: 'O projeto atendeu 18 alunos, contém lista de presença e foto que comprova a execução do objeto. Sim, consideramos que o objetivo foi atingido.',
+        professores: ['luis sehn'],
+        keywords: ['macucozinho'],
+    },
+    {
+        id: 'p-fanfarra',
+        projeto: 'Professor/instrutor de grupo de Fanfarra',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes e adultos do município, com uma carga horaria de 10 horas semanais',
+        mensal: '3.500,00',
+        anual: '38.500,00',
+        professor: 'Darlei Bienert – Contrato n. 004/2026',
+        resultado: 'O projeto atendeu em torno de 60 alunos, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['darlei bienert'],
+        keywords: [],
+    },
+    {
+        id: 'p-violao',
+        projeto: 'Instrutor/Professor de aulas de violão, cidade e São Lourenço',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes e adultos do município, com uma carga horaria de 20 horas semanais.',
+        mensal: '3.520,00',
+        anual: '38.720,00',
+        professor: 'Fernando Borba – Contrato n. 003/2026',
+        resultado: 'O projeto atendeu em torno de 73 alunos na cidade e 55 em São Lourenço, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['fernando borba'],
+        keywords: [],
+    },
+    {
+        id: 'p-teclado',
+        projeto: 'Instrutor/Professor de aulas de teclado, cidade e São Lourenço',
+        meta: 'O projeto tem por objetivo atender crianças, adolescentes e adultos do município, com uma carga horaria de 20 horas semanais.',
+        mensal: '3.520,00',
+        anual: '38.720,00',
+        professor: 'Felipe Borba – Contrato n. 002/2026',
+        resultado: 'O projeto atendeu em torno de 48 alunos na cidade e 46 em São Lourenço, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['felipe borba'],
+        keywords: [],
+    },
+    {
+        id: 'p-escoteiros',
+        projeto: 'Instrutor/Regente de grupo Escoteiros',
+        meta: 'O projeto tem por objetivo atender crianças e adolescentes do município, com uma carga horaria de 02 horas semanais.',
+        mensal: '480,00',
+        anual: '5.280,00',
+        professor: 'Rogério Kochhann – Contrato n. 005/2026',
+        resultado: 'O projeto foi atendido, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['rogerio kochhann'],
+        keywords: [],
+    },
+    {
+        id: 'p-musicalizacao',
+        projeto: 'Instrutor/Professor de aulas de musicalização na escola CIEF e CIER.',
+        meta: 'O projeto tem por objetivo atender crianças e adolescentes das escolas CIEF e CIER do município, com uma carga horaria de 10 horas semanais.',
+        mensal: '5.278,00',
+        anual: '58.058,00',
+        professor: 'Jonathan Kich Leite – Contrato n. 008/2026',
+        resultado: 'O projeto atendeu em torno de 105 alunos na escola CIER e 56 na escola CIEF, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        professores: ['jonathan kich leite'],
+        keywords: [],
+    },
+];
+
+// ---------------------------------------------------------------------------
+// Configuração padrão
+// ---------------------------------------------------------------------------
 export const DEFAULT_CONFIG = {
+    _versao: 2,
     nomeOrganizacao: 'INSTITUTO DESPORTIVO ASSISTENCIAL E CULTURAL DE IPORÃ DO OESTE',
-    cnpj: '05.758.675/0001-18',
-    projeto: 'Organização e Desenvolvimento de Projetos Artísticos, Culturais e Desportivos',
-    termoFomento: '',
+    cnpj: CNPJ_INDACI,
+    projeto: '',
     objeto: '',
+    termoFomento: '',
     numeroRelatorio: '',
     dataRepasse: '',
     dataEncerramento: '',
     localEncerramento: '',
     municipio: 'Iporã do Oeste',
     valorAnual: '',
-    metas: {},
+    totalAnualPrevisto: '',
+    metas: [],
+    projetos: [],
 };
 
-// Número padrão do objeto derivado da parcela: "003/2026" (3 dígitos + "/" + ano).
-export function numeroPadraoRelatorio(parcela) {
-    const numero = parcela?.numero;
-    const ano = parcela?.anoVigencia;
-    if (numero == null || numero === '' || ano == null || ano === '') return '';
-    return `${String(numero).padStart(3, '0')}/${ano}`;
-}
+const DEFAULTS_CULTURA = {
+    projeto: 'Organização e Desenvolvimento de Projetos Artísticos, Culturais e Desportivos',
+    objeto: OBJETO_PADRAO_CULTURA,
+    termoFomento: '002/2026',
+    numeroRelatorio: '003/2026',
+    dataRepasse: '24/06/2026',
+    dataEncerramento: '21 de setembro de 2026',
+    localEncerramento: 'Iporã do Oeste',
+    valorAnual: '472.300,00',
+    totalAnualPrevisto: '435.424,00',
+    metas: METAS_TEMPLATE,
+    projetos: PROJETOS_TEMPLATE,
+};
 
-// Mescla a configuração salva com os padrões. O objeto de Cultura é pré-preenchido
-// apenas na primeira inicialização (chave `objeto` ausente); se a chave existe, mesmo
-// vazia, a edição do usuário é preservada. Esporte mantém objeto vazio por padrão.
+const CAMPOS_TEXTO = [
+    'nomeOrganizacao', 'cnpj', 'projeto', 'objeto', 'termoFomento', 'numeroRelatorio',
+    'dataRepasse', 'dataEncerramento', 'localEncerramento', 'municipio', 'valorAnual',
+    'totalAnualPrevisto',
+];
+
+// Mescla a configuração salva com os padrões. Configurações com `_versao` 2 são
+// respeitadas literalmente (campo vazio = usuário limpou); formatos antigos ou
+// sem `_versao` caem nos padrões do modelo. Para Cultura o template é completo;
+// para Esporte os arrays começam vazios.
 export function mesclarConfig(carregado, categoria = '') {
     const c = carregado && typeof carregado === 'object' && !Array.isArray(carregado) ? carregado : {};
-    const objetoSalvo = typeof c.objeto === 'string';
-    const objetoPadrao = String(categoria || '').toUpperCase() === 'CULTURA' ? OBJETO_PADRAO_CULTURA : '';
+    const isCultura = String(categoria || '').toUpperCase() === 'CULTURA';
+    const padroes = isCultura ? DEFAULTS_CULTURA : {};
+    const base = { ...DEFAULT_CONFIG, ...padroes };
+    const jaMigrado = c._versao === 2;
+
+    const out = { ...base };
+    for (const f of CAMPOS_TEXTO) {
+        if (jaMigrado) {
+            out[f] = typeof c[f] === 'string' ? c[f] : base[f];
+        } else {
+            out[f] = (typeof c[f] === 'string' && c[f] !== '') ? c[f] : base[f];
+        }
+    }
+    out.metas = (Array.isArray(c.metas) && c.metas.length > 0) ? c.metas : (base.metas || []);
+    out.projetos = (Array.isArray(c.projetos) && c.projetos.length > 0) ? c.projetos : (base.projetos || []);
+    out._versao = 2;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Cálculo / atribuição de despesas
+// ---------------------------------------------------------------------------
+function textoDaDespesa(d) {
+    return normalizarTexto(`${d.descricao || ''} ${d.observacao || ''} ${d.acaoGerr || ''}`);
+}
+
+// Distribui as despesas entre as 7 metas e as 14 linhas de projeto.
+// - Meta: professor determina grupo unívoco; admin/indireto por palavra-chave.
+// - Projeto: professor determina linha única; professores em mais de uma linha
+//   (Felipe Babick, Luís Sehn) são desambiguados por keyword. Sem identificação
+//   segura => "A REVISAR" (nunca rateado presumidamente).
+export function calcularRelatorio({ despesas = [], config }) {
+    const metas = (config?.metas || []).map((m, i) => ({ ...m, indice: i }));
+    const projetos = (config?.projetos || []).map((p, i) => ({ ...p, indice: i }));
+
+    const profParaMeta = new Map();
+    metas.forEach((m) => (m.professores || []).forEach((p) => profParaMeta.set(normalizarTexto(p), m.indice)));
+
+    const profParaProjetos = new Map();
+    projetos.forEach((p) => (p.professores || []).forEach((prof) => {
+        const chave = normalizarTexto(prof);
+        if (!profParaProjetos.has(chave)) profParaProjetos.set(chave, []);
+        profParaProjetos.get(chave).push(p.indice);
+    }));
+
+    let indiceMetaAdmin = metas.findIndex((m) => m.tipo === 'ADMIN');
+    let indiceMetaIndireto = metas.findIndex((m) => m.tipo === 'INDIRETO');
+    if (indiceMetaAdmin < 0) indiceMetaAdmin = -1;
+    if (indiceMetaIndireto < 0) indiceMetaIndireto = -1;
+
+    const metasExecutado = metas.map(() => 0);
+    const projetosExecutado = projetos.map(() => 0);
+    let adminCents = 0;
+    let indiretoCents = 0;
+    const revisar = [];
+
+    for (const d of despesas || []) {
+        const cents = toCents(d.valor);
+        const nomeProf = normalizarTexto(d.nomeInstrutor);
+        const acaoNorm = normalizarTexto(d.acaoGerr);
+
+        if (REGEX_ADMIN.test(acaoNorm)) {
+            adminCents += cents;
+            if (indiceMetaAdmin >= 0) metasExecutado[indiceMetaAdmin] += cents;
+            continue;
+        }
+        if (REGEX_INDIRETO.test(acaoNorm)) {
+            indiretoCents += cents;
+            if (indiceMetaIndireto >= 0) metasExecutado[indiceMetaIndireto] += cents;
+            continue;
+        }
+
+        if (nomeProf && profParaMeta.has(nomeProf)) {
+            metasExecutado[profParaMeta.get(nomeProf)] += cents;
+
+            const candidatos = profParaProjetos.get(nomeProf) || [];
+            if (candidatos.length === 1) {
+                projetosExecutado[candidatos[0]] += cents;
+            } else if (candidatos.length > 1) {
+                const texto = textoDaDespesa(d);
+                const matches = candidatos.filter((ci) =>
+                    (projetos[ci].keywords || []).some((k) => texto.includes(normalizarTexto(k))));
+                if (matches.length === 1) {
+                    projetosExecutado[matches[0]] += cents;
+                } else {
+                    revisar.push({
+                        nomeInstrutor: d.nomeInstrutor || '',
+                        acao: d.acaoGerr || '',
+                        descricao: d.descricao || d.observacao || '',
+                        valorCents: cents,
+                        motivo: `Professor "${d.nomeInstrutor || ''}" em mais de um projeto sem identificação segura.`,
+                        emMeta: true,
+                    });
+                }
+            } else {
+                revisar.push({
+                    nomeInstrutor: d.nomeInstrutor || '',
+                    acao: d.acaoGerr || '',
+                    descricao: d.descricao || d.observacao || '',
+                    valorCents: cents,
+                    motivo: `Sem linha de projeto correspondente para o professor "${d.nomeInstrutor || ''}".`,
+                    emMeta: true,
+                });
+            }
+            continue;
+        }
+
+        revisar.push({
+            nomeInstrutor: d.nomeInstrutor || '',
+            acao: d.acaoGerr || '',
+            descricao: d.descricao || d.observacao || '',
+            valorCents: cents,
+            motivo: 'Sem professor/atividade identificada para o projeto.',
+            emMeta: false,
+        });
+    }
+
+    const totalGeralCents = (despesas || []).reduce((acc, d) => acc + toCents(d.valor), 0);
+    const totalProjetosCents = projetosExecutado.reduce((a, b) => a + b, 0);
+    const totalMetasCents = metasExecutado.reduce((a, b) => a + b, 0);
+    const adminIndiretoCents = adminCents + indiretoCents;
+    const revisarCents = revisar.reduce((a, r) => a + r.valorCents, 0);
+
     return {
-        ...DEFAULT_CONFIG,
-        ...c,
-        objeto: objetoSalvo ? c.objeto : objetoPadrao,
-        metas: (c.metas && typeof c.metas === 'object' && !Array.isArray(c.metas)) ? c.metas : {},
+        metasExecutado,
+        projetosExecutado,
+        adminCents,
+        indiretoCents,
+        adminIndiretoCents,
+        revisar,
+        revisarCents,
+        totalProjetosCents,
+        totalMetasCents,
+        totalGeralCents,
     };
 }
 
-// Campos complementares por ação (meta física / plano físico).
-export const CAMPOS_META = [
-    { chave: 'unidade', rotulo: 'Unidade' },
-    { chave: 'quantidade', rotulo: 'Quantidade' },
-    { chave: 'valorAnualPrevisto', rotulo: 'Valor anual previsto (R$)' },
-    { chave: 'objetivo', rotulo: 'Descrição / Objetivo' },
-    { chave: 'contratoProfessor', rotulo: 'Contrato / Professor / Detalhes' },
-    { chave: 'resultadoJustificativa', rotulo: 'Alunos / Resultado / Justificativa' },
-];
-
-export function metaDe(config, nomeAcao) {
-    return (config?.metas && config.metas[nomeAcao]) || {};
-}
-
-// Situação de execução informada pelo usuário por meta/atividade.
-// Padrão é sempre "NAO_INFORMADO": a execução física nunca é presumida pelas despesas.
-export const STATUS_EXECUCAO_META = [
-    { valor: 'NAO_INFORMADO', rotulo: 'Não informado' },
-    { valor: 'SIM', rotulo: 'Sim' },
-    { valor: 'PARCIAL', rotulo: 'Parcial' },
-    { valor: 'NAO', rotulo: 'Não' },
-];
-
-const STATUS_VALIDOS = new Set(STATUS_EXECUCAO_META.map((s) => s.valor));
-
-export function statusExecucaoDe(config, nomeAcao) {
-    const v = metaDe(config, nomeAcao).metaExecutada;
-    return STATUS_VALIDOS.has(v) ? v : 'NAO_INFORMADO';
-}
-
-export function rotuloStatusExecucao(valor) {
-    return STATUS_EXECUCAO_META.find((s) => s.valor === valor)?.rotulo || 'Não informado';
-}
-
 // ---------------------------------------------------------------------------
-// Geração do texto do relatório (formatado e copiável).
+// Escape HTML (prevenção de XSS em conteúdo editável).
 // ---------------------------------------------------------------------------
-const fmtLinhaValor = (rotulo, valorCents, moeda = 'R$ ') => {
-    return `  ${rotulo}: ${moeda}${formatCents(valorCents)}`;
+export function escapeHtml(valor) {
+    return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[c]));
+}
+
+const moeda = (cents) => `R$ ${formatCents(cents)}`;
+const previsto = (txt) => {
+    const t = String(txt ?? '').trim();
+    return t ? `R$ ${t}` : 'R$ -';
 };
 
-const descricaoFavorecidos = (grupo) => {
-    if (!grupo.instrutores || grupo.instrutores.length === 0) return [];
-    return grupo.instrutores.map((f) => {
-        const rotulo = f.ehInstrutor ? 'Professor(a)' : 'Favorecido';
-        const nome = f.nome || 'Sem favorecido identificado';
-        const lanc = f.count > 1 ? ` — ${f.count} lançamentos` : '';
-        return `  ${rotulo}: ${nome} — R$ ${formatCents(f.totalCents)}${lanc}`;
-    });
-};
+// Estilos inline (Word preserva bordas/tabelas ao colar) + CSS para impressão.
+const TABLE_BORDA = 'border-collapse: collapse; width: 100%;';
+const CELL_BORDA = 'border: 1px solid #000000; padding: 4px 6px; vertical-align: top; text-align: left;';
+const CELL_CENTER = 'border: 1px solid #000000; padding: 4px 6px; vertical-align: top; text-align: center;';
+const CELL_RIGHT = 'border: 1px solid #000000; padding: 4px 6px; vertical-align: top; text-align: right;';
 
-export function gerarRelatorio({ config, parcela, agreg, saldoCalculadoCents, estimativas = [] }) {
-    const linhas = [];
-    const push = (s = '') => linhas.push(s);
-    const linhaEmBranco = () => push();
+// CSS compartilhado para a pré-visualização em tela (impressão A4 paisagem).
+export const CSS_RELATORIO = `
+  body { font-family: Arial, Calibri, 'Segoe UI', sans-serif; font-size: 10pt; color: #000; }
+  .titulo { text-align: center; font-weight: bold; margin: 10px 0 8px 0; }
+  @page { size: A4 landscape; margin: 1.2cm; }
+  @media print {
+    table { page-break-inside: auto; }
+    tr { page-break-inside: avoid; }
+  }
+`;
 
-    const org = (config.nomeOrganizacao || '').trim();
-    const cnpj = (config.cnpj || '').trim();
-    const projeto = (config.projeto || '').trim();
-    const objeto = (config.objeto || '').trim();
-    const termo = (config.termoFomento || '').trim();
-    const valorAnual = (config.valorAnual || '').toString().trim();
-    const dataRepasse = (config.dataRepasse || '').trim();
-    const dataEncerramento = (config.dataEncerramento || '').trim();
-    const localEncerramento = (config.localEncerramento || '').trim();
-    const municipio = (config.municipio || '').trim();
+function cabecalhoHTML({ config, logoUrl }) {
+    const municipio = escapeHtml(String(config.municipio || 'Iporã do Oeste').toUpperCase());
+    const cnpj = escapeHtml(config.cnpj || CNPJ_INDACI);
+    return `
+  <table width="100%" cellpadding="0" cellspacing="0" style="border: none;">
+    <tr>
+      <td width="96" style="vertical-align: middle; border: none;">
+        <img src="${escapeHtml(logoUrl)}" alt="INDACI" style="width: 82px; height: auto;" />
+      </td>
+      <td style="text-align: center; vertical-align: middle; border: none;">
+        <div style="font-weight: bold;">ESTADO DE SANTA CATARINA</div>
+        <div style="font-weight: bold;">${municipio}</div>
+        <div style="font-weight: bold;">INSTITUTO DESPORTIVO, ASSISTENCIAL E CULTURAL DE IPOR&Atilde; DO OESTE - INDACI</div>
+        <div>CNPJ ${cnpj}</div>
+      </td>
+    </tr>
+  </table>`;
+}
+
+function boxIdentificacaoHTML({ config, parcela }) {
+    const org = escapeHtml(config.nomeOrganizacao);
+    const cnpj = escapeHtml(config.cnpj);
+    const termo = escapeHtml(config.termoFomento);
+    const projeto = escapeHtml(config.projeto);
+    const objeto = escapeHtml(config.objeto);
+    const valorAnual = escapeHtml(config.valorAnual);
+    const dataRepasse = escapeHtml(config.dataRepasse);
+    const numero = parcela?.numero != null ? String(parcela.numero) : '1';
+    const valorInicial = formatCents(toCents(parcela?.valorInicial));
+    return `
+  <table style="${TABLE_BORDA}">
+    <tr><td style="${CELL_BORDA}">Organiza&ccedil;&atilde;o: ${org}</td></tr>
+    <tr><td style="${CELL_BORDA}">CNPJ: ${cnpj}</td></tr>
+    <tr><td style="${CELL_BORDA}">Instrumento da Parceria: Termo de Fomento N. ${termo}</td></tr>
+    <tr><td style="${CELL_BORDA}">Projeto: ${projeto}</td></tr>
+    <tr><td style="${CELL_BORDA}">Objeto: ${objeto}</td></tr>
+    <tr><td style="${CELL_BORDA}">Valor do repasse anual: R$ ${valorAnual}</td></tr>
+    <tr><td style="${CELL_BORDA}">${numero}&ordf; parcela paga em ${dataRepasse}: R$ ${valorInicial}</td></tr>
+  </table>`;
+}
+
+function tabelaMetasHTML({ config, resultado }) {
+    const metas = config.metas || [];
+    const linhas = metas.map((m, i) => `
+      <tr>
+        <td style="${CELL_BORDA}">${escapeHtml(m.titulo)}</td>
+        <td style="${CELL_CENTER}">${escapeHtml(m.unidade)}</td>
+        <td style="${CELL_RIGHT}">${escapeHtml(previsto(m.valorAnual))}</td>
+        <td style="${CELL_RIGHT}">${escapeHtml(moeda(resultado.metasExecutado[i] ?? 0))}</td>
+        <td style="${CELL_BORDA}">${escapeHtml(m.justificativa)}</td>
+      </tr>`).join('');
+    return `
+  <table style="${TABLE_BORDA}">
+    <thead>
+      <tr>
+        <th style="${CELL_CENTER}">Metas propostas no<br/>Plano de Trabalho<br/>aprovado pelo Munic&iacute;pio</th>
+        <th style="${CELL_CENTER}">Indicador F&iacute;sico<br/>Unidade/Quantidade</th>
+        <th style="${CELL_CENTER}">Valor Previsto<br/>Anual R$</th>
+        <th style="${CELL_CENTER}">Valor Executado<br/>na Parcela R$</th>
+        <th style="${CELL_CENTER}">Meta Executada<br/>SIM / N&Atilde;O /<br/>JUSTIFICATIVA/OBSERVA&Ccedil;&Atilde;O</th>
+      </tr>
+    </thead>
+    <tbody>${linhas}</tbody>
+  </table>`;
+}
+
+function tabelaPlanoHTML({ config, parcela, resultado }) {
+    const projetos = config.projetos || [];
+    const linhas = projetos.map((p, i) => `
+      <tr>
+        <td style="${CELL_BORDA}">${escapeHtml(p.projeto)}</td>
+        <td style="${CELL_BORDA}">${escapeHtml(p.meta)}</td>
+        <td style="${CELL_RIGHT}">${escapeHtml(previsto(p.mensal))}</td>
+        <td style="${CELL_RIGHT}">${escapeHtml(previsto(p.anual))}</td>
+        <td style="${CELL_RIGHT}">${escapeHtml(moeda(resultado.projetosExecutado[i] ?? 0))}</td>
+        <td style="${CELL_BORDA}"><strong>${escapeHtml(p.professor)}</strong><br/>${escapeHtml(p.resultado)}</td>
+      </tr>`).join('');
 
     const valorInicialCents = toCents(parcela?.valorInicial);
-    const meses = (parcela?.mesesReferencia || '').trim();
-    const numero = parcela?.numero != null ? String(parcela.numero) : '';
-    const anoVigencia = parcela?.anoVigencia != null ? String(parcela.anoVigencia) : '';
+    const saldoCents = valorInicialCents - resultado.totalGeralCents;
+    const totalAnualPrevisto = escapeHtml(previsto(config.totalAnualPrevisto));
 
-    const categoria = String(parcela?.categoria || '').trim().toUpperCase();
-    const numeroObjeto = (config.numeroRelatorio || '').toString().trim() || numeroPadraoRelatorio(parcela);
-    const totalPrevistoCents = totalEstimativasCents(estimativas);
+    let linhasTotais = `
+      <tr>
+        <td style="${CELL_BORDA}"><strong>TOTAL</strong></td>
+        <td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td>
+        <td style="${CELL_RIGHT}"><strong>${totalAnualPrevisto}</strong></td>
+        <td style="${CELL_RIGHT}"><strong>${escapeHtml(moeda(resultado.totalProjetosCents))}</strong></td>
+        <td style="${CELL_BORDA}"></td>
+      </tr>
+      <tr>
+        <td style="${CELL_BORDA}">Valores correspondentes a despesas indiretas, administrativas e gest&atilde;o</td>
+        <td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td>
+        <td style="${CELL_RIGHT}">${escapeHtml(moeda(resultado.adminIndiretoCents))}</td>
+        <td style="${CELL_BORDA}"></td>
+      </tr>`;
 
-    const semMetas = !agreg.metas.length;
-    const semAdmin = !agreg.administrativo.length;
-    const semIndireto = !agreg.indireto.length;
-    const semOutras = !agreg.outras.length;
-
-    // Contagem das situações informadas para o título da seção de metas.
-    const contagemStatus = { SIM: 0, PARCIAL: 0, NAO: 0, NAO_INFORMADO: 0 };
-    agreg.metas.forEach((g) => { contagemStatus[statusExecucaoDe(config, g.nome)] += 1; });
-
-    push(`RELATÓRIO DE EXECUÇÃO DO OBJETO${categoria ? ` ${categoria}` : ''}${numeroObjeto ? ` N. ${numeroObjeto}` : ''}`);
-    linhaEmBranco();
-
-    push('1. IDENTIFICAÇÃO DA ORGANIZAÇÃO');
-    push(`   Organização: ${org || '(não informado)'}`);
-    push(`   CNPJ: ${cnpj || '(não informado)'}`);
-    linhaEmBranco();
-
-    push('2. INSTRUMENTO');
-    push(`   Termo de Fomento nº ${termo || '(não informado)'}`);
-    linhaEmBranco();
-
-    push('3. PROJETO');
-    push(`   ${projeto || '(não informado)'}`);
-    linhaEmBranco();
-
-    push('4. OBJETO');
-    push(`   ${objeto || '(não informado)'}`);
-    linhaEmBranco();
-
-    push('5. VALOR ANUAL DO REPASSE');
-    push(`   R$ ${valorAnual || '(não informado)'}`);
-    linhaEmBranco();
-
-    push('6. DADOS DA PARCELA');
-    push(`   Parcela nº ${numero}${meses ? ` — ${meses}` : ''}${anoVigencia ? ` (${anoVigencia})` : ''}`);
-    if (dataRepasse) push(`   Data do repasse: ${dataRepasse}`);
-    push(`   Valor repassado na parcela: R$ ${formatCents(valorInicialCents)}`);
-    push(`   Valor total previsto na parcela (soma das estimativas): R$ ${formatCents(totalPrevistoCents)}`);
-    push('   Aviso: as estimativas são cadastradas por parcela e não estão vinculadas automaticamente às atividades; os valores anuais previstos por atividade seguem os campos editáveis por ação.');
-    linhaEmBranco();
-
-    // ---- Metas e atividades ----
-    if (semMetas) {
-        push('7. METAS E ATIVIDADES');
-        push('   Nenhuma meta/atividade com despesa lançada nesta parcela.');
-    } else {
-        push(`7. METAS E ATIVIDADES — SITUAÇÃO INFORMADA: ${contagemStatus.SIM} Sim, ${contagemStatus.PARCIAL} Parcial, ${contagemStatus.NAO} Não, ${contagemStatus.NAO_INFORMADO} Não informado`);
-        agreg.metas.forEach((g, i) => {
-            const m = metaDe(config, g.nome);
-            push(`   ${i + 1}. ${g.nome}`);
-            push(`      Meta executada?: ${rotuloStatusExecucao(statusExecucaoDe(config, g.nome))}`);
-            if ((m.unidade || '').trim() || (m.quantidade || '').trim()) {
-                const fisica = [m.unidade, m.quantidade].filter((v) => (v || '').toString().trim()).join(' — ');
-                push(`      Meta física: ${fisica}`);
-            }
-            if ((m.valorAnualPrevisto || '').toString().trim()) {
-                push(`      Valor anual previsto: R$ ${m.valorAnualPrevisto}`);
-            }
-            if ((m.objetivo || '').trim()) push(`      Objetivo: ${m.objetivo.trim()}`);
-            if ((m.contratoProfessor || '').trim()) push(`      Contrato/Professor: ${m.contratoProfessor.trim()}`);
-            if ((m.resultadoJustificativa || '').trim()) push(`      Alunos/Resultado/Justificativa: ${m.resultadoJustificativa.trim()}`);
-            push(fmtLinhaValor('Despesas registradas na parcela', g.totalCents));
-            descricaoFavorecidos(g).forEach(push);
-        });
+    if (resultado.revisarCents > 0) {
+        linhasTotais += `
+      <tr>
+        <td style="${CELL_BORDA}">Despesas a revisar (sem projeto identificado)</td>
+        <td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td>
+        <td style="${CELL_RIGHT}">${escapeHtml(moeda(resultado.revisarCents))}</td>
+        <td style="${CELL_BORDA}"></td>
+      </tr>`;
     }
-    linhaEmBranco();
 
-    // ---- Custos administrativos ----
-    push('8. CUSTOS ADMINISTRATIVOS');
-    if (semAdmin) {
-        push('   Nenhuma despesa administrativa lançada nesta parcela.');
-    } else {
-        agreg.administrativo.forEach((g, i) => {
-            push(`   ${i + 1}. ${g.nome} — R$ ${formatCents(g.totalCents)}`);
-            descricaoFavorecidos(g).forEach(push);
-        });
+    linhasTotais += `
+      <tr>
+        <td style="${CELL_BORDA}">Devolu&ccedil;&atilde;o ao Munic&iacute;pio do saldo n&atilde;o utilizado na aplica&ccedil;&atilde;o do objeto</td>
+        <td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td>
+        <td style="${CELL_RIGHT}">${escapeHtml(moeda(saldoCents))}</td>
+        <td style="${CELL_BORDA}"></td>
+      </tr>
+      <tr>
+        <td style="${CELL_BORDA}"><strong>Total Repassado</strong></td>
+        <td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td><td style="${CELL_BORDA}"></td>
+        <td style="${CELL_RIGHT}"><strong>${escapeHtml(moeda(valorInicialCents))}</strong></td>
+        <td style="${CELL_BORDA}"></td>
+      </tr>`;
+
+    return `
+  <table style="${TABLE_BORDA}">
+    <thead>
+      <tr>
+        <th style="${CELL_CENTER}">PROJETOS</th>
+        <th style="${CELL_CENTER}">METAS</th>
+        <th style="${CELL_CENTER}">VALOR PREVISTO<br/>MENSAL R$</th>
+        <th style="${CELL_CENTER}">VALOR PREVISTO<br/>ANUAL R$</th>
+        <th style="${CELL_CENTER}">VALOR EXECUTADO<br/>NA PARCELA R$</th>
+        <th style="${CELL_CENTER}">PROJETO ATENDIDO<br/>SIM / N&Atilde;O /<br/>JUSTIFICATIVA/OBSERVA&Ccedil;&Otilde;ES/RESULTADO</th>
+      </tr>
+    </thead>
+    <tbody>${linhas}${linhasTotais}</tbody>
+  </table>`;
+}
+
+function revisarHTML({ resultado }) {
+    if (!resultado.revisar || resultado.revisar.length === 0) return '';
+    const linhas = resultado.revisar.map((r) => `
+      <tr>
+        <td style="${CELL_BORDA}">${escapeHtml(r.nomeInstrutor || '—')}</td>
+        <td style="${CELL_BORDA}">${escapeHtml(r.acao || '—')}</td>
+        <td style="${CELL_BORDA}">${escapeHtml(r.descricao || '—')}</td>
+        <td style="${CELL_RIGHT}">${escapeHtml(moeda(r.valorCents))}</td>
+      </tr>`).join('');
+    return `
+  <div style="margin-top: 12px; font-weight: bold;">Despesas a revisar (sem projeto identificado)</div>
+  <table style="${TABLE_BORDA}">
+    <thead>
+      <tr><th style="${CELL_CENTER}">Professor</th><th style="${CELL_CENTER}">A&ccedil;&atilde;o</th><th style="${CELL_CENTER}">Descri&ccedil;&atilde;o</th><th style="${CELL_CENTER}">Valor R$</th></tr>
+    </thead>
+    <tbody>${linhas}</tbody>
+  </table>
+  <div style="font-size: 9pt; margin-top: 4px;">Ajuste o lan&ccedil;amento (professor/a&ccedil;&atilde;o) para que o valor seja atribu&iacute;do automaticamente.</div>`;
+}
+
+// Corpo do relatório (fragmento). `logoUrl` pode ser data-URI (clipboard) ou
+// caminho relativo (pré-visualização em tela).
+export function construirCorpoHTML({ config, parcela, resultado, logoUrl }) {
+    const categoria = String(parcela?.categoria || 'CULTURA').trim().toUpperCase();
+    const numeroRelatorio = escapeHtml(config.numeroRelatorio || '');
+    const local = escapeHtml(config.localEncerramento || config.municipio || '');
+    const dataFecho = escapeHtml(config.dataEncerramento || '');
+    const fecho = local && dataFecho ? `${local}, ${dataFecho}.` : (local || dataFecho);
+
+    return `
+${cabecalhoHTML({ config, logoUrl })}
+<div style="text-align: center; font-weight: bold; margin: 10px 0 8px 0;">RELAT&Oacute;RIO DE EXECU&Ccedil;&Atilde;O DO OBJETO ${escapeHtml(categoria)}${numeroRelatorio ? ` N. ${numeroRelatorio}` : ''}</div>
+${boxIdentificacaoHTML({ config, parcela })}
+${tabelaMetasHTML({ config, resultado })}
+<div style="text-align: center; font-weight: bold; margin: 10px 0 8px 0;">PLANO DE APLICA&Ccedil;&Atilde;O DOS RECURSOS FINANCEIROS ${escapeHtml(categoria)}</div>
+${tabelaPlanoHTML({ config, parcela, resultado })}
+${revisarHTML({ resultado })}
+<div style="margin-top: 14px;">${fecho}</div>`;
+}
+
+export function gerarRelatorioHTML({ config, parcela, resultado, logoUrl }) {
+    return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<style>${CSS_RELATORIO}</style>
+</head>
+<body>
+${construirCorpoHTML({ config, parcela, resultado, logoUrl })}
+</body>
+</html>`;
+}
+
+// Versão texto simples (fallback de clipboard / download).
+export function gerarRelatorioTexto({ config, parcela, resultado }) {
+    const L = [];
+    const categoria = String(parcela?.categoria || 'CULTURA').trim().toUpperCase();
+    L.push(`ESTADO DE SANTA CATARINA`);
+    L.push((config.municipio || 'Iporã do Oeste').toUpperCase());
+    L.push(`INSTITUTO DESPORTIVO, ASSISTENCIAL E CULTURAL DE IPORÃ DO OESTE - INDACI`);
+    L.push(`CNPJ ${config.cnpj || CNPJ_INDACI}`);
+    L.push('');
+    L.push(`RELATÓRIO DE EXECUÇÃO DO OBJETO ${categoria}${config.numeroRelatorio ? ` N. ${config.numeroRelatorio}` : ''}`);
+    L.push('');
+    L.push(`Organização: ${config.nomeOrganizacao}`);
+    L.push(`CNPJ: ${config.cnpj}`);
+    L.push(`Instrumento da Parceria: Termo de Fomento N. ${config.termoFomento}`);
+    L.push(`Projeto: ${config.projeto}`);
+    L.push(`Objeto: ${config.objeto}`);
+    L.push(`Valor do repasse anual: R$ ${config.valorAnual}`);
+    L.push(`${parcela?.numero ?? 1}ª parcela paga em ${config.dataRepasse}: R$ ${formatCents(toCents(parcela?.valorInicial))}`);
+    L.push('');
+    L.push('METAS');
+    (config.metas || []).forEach((m, i) => {
+        L.push(`${m.titulo} | ${m.unidade} | R$ ${m.valorAnual} | R$ ${formatCents(resultado.metasExecutado[i] ?? 0)} | ${m.justificativa}`);
+    });
+    L.push('');
+    L.push('PLANO DE APLICAÇÃO DOS RECURSOS FINANCEIROS');
+    (config.projetos || []).forEach((p, i) => {
+        L.push(`${p.projeto} | ${p.mensal} | ${p.anual} | R$ ${formatCents(resultado.projetosExecutado[i] ?? 0)} | ${p.professor}`);
+    });
+    L.push(`TOTAL | R$ ${config.totalAnualPrevisto} | R$ ${formatCents(resultado.totalProjetosCents)}`);
+    L.push(`Valores correspondentes a despesas indiretas, administrativas e gestão | R$ ${formatCents(resultado.adminIndiretoCents)}`);
+    if (resultado.revisarCents > 0) L.push(`Despesas a revisar (sem projeto identificado) | R$ ${formatCents(resultado.revisarCents)}`);
+    L.push(`Devolução ao Município do saldo não utilizado na aplicação do objeto | R$ ${formatCents(toCents(parcela?.valorInicial) - resultado.totalGeralCents)}`);
+    L.push(`Total Repassado | R$ ${formatCents(toCents(parcela?.valorInicial))}`);
+    if (resultado.revisar && resultado.revisar.length) {
+        L.push('');
+        L.push('DESPESAS A REVISAR:');
+        resultado.revisar.forEach((r) => L.push(`- ${r.nomeInstrutor || '—'} / ${r.acao || '—'} / R$ ${formatCents(r.valorCents)}`));
     }
-    push(fmtLinhaValor('Total administrativo', agreg.totalAdminCents));
-    linhaEmBranco();
-
-    // ---- Custos indiretos ----
-    push('9. CUSTOS INDIRETOS');
-    if (semIndireto) {
-        push('   Nenhuma despesa indireta lançada nesta parcela.');
-    } else {
-        agreg.indireto.forEach((g, i) => {
-            push(`   ${i + 1}. ${g.nome} — R$ ${formatCents(g.totalCents)}`);
-            descricaoFavorecidos(g).forEach(push);
-        });
-    }
-    push(fmtLinhaValor('Total indireto', agreg.totalIndiretoCents));
-    linhaEmBranco();
-
-    // ---- Outras despesas ----
-    push('10. OUTRAS DESPESAS (SEM AÇÃO VINCULADA)');
-    if (semOutras) {
-        push('   Nenhuma despesa sem ação vinculada nesta parcela.');
-    } else {
-        agreg.outras.forEach((g, i) => {
-            push(`   ${i + 1}. ${g.nome || 'Despesas sem ação'} — R$ ${formatCents(g.totalCents)}`);
-            descricaoFavorecidos(g).forEach(push);
-        });
-    }
-    push(fmtLinhaValor('Total outras despesas', agreg.totalOutrasCents));
-    linhaEmBranco();
-
-    // ---- Demonstrativo financeiro ----
-    push('11. DEMONSTRATIVO FINANCEIRO');
-    push(fmtLinhaValor('Despesas registradas em metas e atividades', agreg.totalMetasCents));
-    push(fmtLinhaValor('Custos administrativos', agreg.totalAdminCents));
-    push(fmtLinhaValor('Custos indiretos', agreg.totalIndiretoCents));
-    push(fmtLinhaValor('Outras despesas', agreg.totalOutrasCents));
-    push(fmtLinhaValor('TOTAL GERAL DE DESPESAS REGISTRADAS', agreg.totalGeralCents));
-    linhaEmBranco();
-
-    push('12. SALDO A DEVOLVER AO MUNICÍPIO');
-    push(`   Saldo a devolver (repasse menos despesas cadastradas): R$ ${formatCents(saldoCalculadoCents)}`);
-    linhaEmBranco();
-
-    push('13. TOTAL REPASSADO');
-    push(`   R$ ${formatCents(valorInicialCents)}`);
-    linhaEmBranco();
-
-    push('14. ENCERRAMENTO');
-    const local = [municipio, localEncerramento].filter(Boolean).join(', ');
-    if (dataEncerramento) push(`   ${local ? local + ', ' : ''}${dataEncerramento}`);
-    else if (local) push(`   ${local}`);
-
-    return linhas.join('\n');
+    L.push('');
+    L.push(`${config.localEncerramento || config.municipio}, ${config.dataEncerramento}.`);
+    return L.join('\n');
 }
