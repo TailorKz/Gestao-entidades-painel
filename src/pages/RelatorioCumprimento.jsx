@@ -3,6 +3,7 @@ import {
     FileText, Loader2, CalendarDays, Copy, Download, AlertTriangle, Check,
     Building2, Wallet, Calculator, ClipboardList, Landmark, RotateCcw,
     ChevronDown, ChevronUp, ListChecks, TableProperties, Info,
+    Pencil, Plus, Trash2, X, Save,
 } from 'lucide-react';
 import { api, obterMensagemErro } from '../services/api';
 import { categoriaQueryParam, getSetorAtivo, selecionarParcela, salvarParcelaLembrada } from '../services/setor';
@@ -10,10 +11,42 @@ import { rotuloMeses } from '../services/meses';
 import {
     toCents, formatCents, carregarConfig, salvarConfig, mesclarConfig,
     calcularRelatorio, construirCorpoHTML, gerarRelatorioHTML, gerarRelatorioTexto,
-    CSS_RELATORIO, totalEstimativasCents,
+    CSS_RELATORIO, totalEstimativasCents, normalizarAliases,
 } from '../services/relatorioCumprimento';
 
 const heading = { fontFamily: "'Varela Round', sans-serif" };
+
+// Campos "complementares" editados em um único formulário (Salvar explícito).
+const CAMPOS_COMPLEMENTO = [
+    'nomeOrganizacao', 'cnpj', 'projeto', 'objeto', 'termoFomento', 'numeroRelatorio',
+    'dataRepasse', 'dataEncerramento', 'localEncerramento', 'municipio', 'valorAnual',
+    'totalAnualPrevisto',
+];
+
+function complementosDe(cfg) {
+    const out = {};
+    for (const f of CAMPOS_COMPLEMENTO) out[f] = cfg?.[f] ?? '';
+    return out;
+}
+
+// Rascunho de um projeto de/para o editor (guarda aliases como texto bruto).
+function projetoDraftDe(p) {
+    return { ...p, professores: p?.professores || [], aliasesTexto: (p?.professores || []).join(', ') };
+}
+
+function projetoCommitDe(d) {
+    const { aliasesTexto, ...rest } = d;
+    return { ...rest, professores: normalizarAliases(aliasesTexto) };
+}
+
+function novoProjetoDraft() {
+    return {
+        id: `p-usuario-${Date.now()}`,
+        projeto: '', meta: '', mensal: '', anual: '', professor: '',
+        resultado: '', metaId: '', professores: [], keywords: [],
+        aliasesTexto: '', _usuario: true,
+    };
+}
 
 function Campo({ rotulo, valor, onChange, type = 'text', placeholder, multiline = false, hint, className = '' }) {
     const base = "w-full px-3 py-2 border border-cream-200 bg-white rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500";
@@ -39,6 +72,15 @@ function Campo({ rotulo, valor, onChange, type = 'text', placeholder, multiline 
             )}
             {hint && <span className="block text-[11px] text-stone-400 mt-1">{hint}</span>}
         </label>
+    );
+}
+
+function InfoLinha({ rotulo, valor }) {
+    return (
+        <div className="flex flex-col gap-0.5">
+            <span className="text-[10px] font-bold text-stone-400 uppercase">{rotulo}</span>
+            <span className="text-sm text-stone-700 whitespace-pre-wrap">{valor || '—'}</span>
+        </div>
     );
 }
 
@@ -71,6 +113,9 @@ async function obterLogoDataUri() {
     }
 }
 
+const btnPrimary = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold transition-colors disabled:opacity-50";
+const btnGhost = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cream-300 bg-white text-stone-600 text-xs font-semibold hover:bg-cream-50 transition-colors";
+
 export default function RelatorioCumprimento() {
     const [parcelas, setParcelas] = useState([]);
     const [parcelaSelecionada, setParcelaSelecionada] = useState(null);
@@ -86,6 +131,26 @@ export default function RelatorioCumprimento() {
     const [copiado, setCopiado] = useState(false);
     const [expandirMeta, setExpandirMeta] = useState({});
     const [expandirProjeto, setExpandirProjeto] = useState({});
+
+    // Complementos (dados gerais) — rascunho + salvar explícito.
+    const [compDraft, setCompDraft] = useState(null);
+    const [compSalvo, setCompSalvo] = useState(false);
+
+    // Edição de meta (rascunho → Salvar / Cancelar).
+    const [metaEditando, setMetaEditando] = useState(null);
+    const [metaDraft, setMetaDraft] = useState(null);
+
+    // Edição de projeto (rascunho → Salvar / Cancelar).
+    const [projEditando, setProjEditando] = useState(null);
+    const [projDraft, setProjDraft] = useState(null);
+
+    // Novo projeto/atividade (Tabela 2).
+    const [novoAberto, setNovoAberto] = useState(false);
+    const [novoDraft, setNovoDraft] = useState(null);
+
+    // Aviso transitório de "salvo".
+    const [salvoMsg, setSalvoMsg] = useState(null);
+    const salvoTimer = useRef(null);
 
     const previewRef = useRef(null);
 
@@ -110,6 +175,17 @@ export default function RelatorioCumprimento() {
         if (!config || !parcelaSelecionada) return '';
         return construirCorpoHTML({ config, parcela: parcelaSelecionada, resultado, logoUrl: '/logo-indaci.png' });
     }, [config, parcelaSelecionada, resultado]);
+
+    const metas = config?.metas || [];
+
+    // ------------------------------------------------------------------
+    // Aviso de salvo (transitório)
+    // ------------------------------------------------------------------
+    const avisarSalvo = (msg) => {
+        setSalvoMsg(msg);
+        if (salvoTimer.current) clearTimeout(salvoTimer.current);
+        salvoTimer.current = setTimeout(() => setSalvoMsg(null), 2400);
+    };
 
     // ------------------------------------------------------------------
     // Carregamento das parcelas
@@ -148,8 +224,17 @@ export default function RelatorioCumprimento() {
     // ------------------------------------------------------------------
     useEffect(() => {
         /* eslint-disable react-hooks/set-state-in-effect */
+        setMetaEditando(null);
+        setMetaDraft(null);
+        setProjEditando(null);
+        setProjDraft(null);
+        setNovoAberto(false);
+        setNovoDraft(null);
+        setCompSalvo(false);
+
         if (!parcelaSelecionada) {
             setConfig(null);
+            setCompDraft(null);
             setDespesas([]);
             setEstimativas([]);
             return;
@@ -165,7 +250,7 @@ export default function RelatorioCumprimento() {
 
         // Primeira carga (ou formato antigo): usa o valor anual do Fomento
         // (novo campo) como sugestão, caindo no padrão do modelo se ausente.
-        if (carregado._versao !== 2) {
+        if (!carregado || carregado._versao == null) {
             const fomentoAnual = parcelaSelecionada.valorAnual;
             if (fomentoAnual != null && toCents(fomentoAnual) > 0) {
                 cfg = { ...cfg, valorAnual: formatCents(toCents(fomentoAnual)) };
@@ -173,6 +258,7 @@ export default function RelatorioCumprimento() {
             salvarConfig(tenantId, parcelaSelecionada.fomentoId, parcelaSelecionada.anoVigencia, parcelaSelecionada.categoria, cfg);
         }
         setConfig(cfg);
+        setCompDraft(complementosDe(cfg));
         /* eslint-enable react-hooks/set-state-in-effect */
 
         let ativo = true;
@@ -198,40 +284,77 @@ export default function RelatorioCumprimento() {
     }, [parcelaSelecionada?.id]);
 
     // ------------------------------------------------------------------
-    // Persistência
+    // Persistência (somente ao clicar em Salvar)
     // ------------------------------------------------------------------
     const persistir = (next) => {
         if (!parcelaSelecionada) return;
         salvarConfig(tenantId, parcelaSelecionada.fomentoId, parcelaSelecionada.anoVigencia, parcelaSelecionada.categoria, next);
     };
 
-    const atualizarConfig = (patch) => {
-        setConfig((prev) => {
-            if (!prev) return prev;
-            const next = { ...prev, ...patch };
-            persistir(next);
-            return next;
-        });
+    const salvarComplementos = () => {
+        if (!compDraft) return;
+        const next = { ...config, ...compDraft };
+        setConfig(next);
+        persistir(next);
+        setCompSalvo(true);
+        setTimeout(() => setCompSalvo(false), 2400);
+        avisarSalvo('Dados complementares salvos.');
     };
 
-    const atualizarMeta = (indice, patch) => {
-        setConfig((prev) => {
-            if (!prev) return prev;
-            const metas = (prev.metas || []).map((m, i) => (i === indice ? { ...m, ...patch } : m));
-            const next = { ...prev, metas };
-            persistir(next);
-            return next;
-        });
+    const iniciarEdicaoMeta = (i) => {
+        setMetaEditando(i);
+        setMetaDraft({ ...config.metas[i] });
+    };
+    const cancelarMeta = () => { setMetaEditando(null); setMetaDraft(null); };
+    const salvarMeta = () => {
+        if (metaEditando == null || !metaDraft) return;
+        const indice = metaEditando;
+        const proximo = (config.metas || []).map((m, i) => (i === indice ? metaDraft : m));
+        const next = { ...config, metas: proximo };
+        setConfig(next);
+        persistir(next);
+        cancelarMeta();
+        avisarSalvo('Meta salva.');
     };
 
-    const atualizarProjeto = (indice, patch) => {
-        setConfig((prev) => {
-            if (!prev) return prev;
-            const projetos = (prev.projetos || []).map((p, i) => (i === indice ? { ...p, ...patch } : p));
-            const next = { ...prev, projetos };
-            persistir(next);
-            return next;
-        });
+    const iniciarEdicaoProjeto = (i) => {
+        setProjEditando(i);
+        setProjDraft(projetoDraftDe(config.projetos[i]));
+    };
+    const cancelarProjeto = () => { setProjEditando(null); setProjDraft(null); };
+    const salvarProjeto = () => {
+        if (projEditando == null || !projDraft) return;
+        const indice = projEditando;
+        const proximo = (config.projetos || []).map((p, i) => (i === indice ? projetoCommitDe(projDraft) : p));
+        const next = { ...config, projetos: proximo };
+        setConfig(next);
+        persistir(next);
+        cancelarProjeto();
+        avisarSalvo('Projeto salvo.');
+    };
+
+    const iniciarNovoProjeto = () => {
+        setNovoAberto(true);
+        setNovoDraft(novoProjetoDraft());
+    };
+    const cancelarNovoProjeto = () => { setNovoAberto(false); setNovoDraft(null); };
+    const salvarNovoProjeto = () => {
+        if (!novoDraft) return;
+        const projetos = [...(config.projetos || []), projetoCommitDe(novoDraft)];
+        const next = { ...config, projetos };
+        setConfig(next);
+        persistir(next);
+        cancelarNovoProjeto();
+        avisarSalvo('Atividade/projeto adicionado.');
+    };
+
+    const removerProjeto = (i) => {
+        if (!window.confirm('Remover esta linha adicionada? Essa ação não afeta as linhas originais do modelo.')) return;
+        const projetos = (config.projetos || []).filter((_, k) => k !== i);
+        const next = { ...config, projetos };
+        setConfig(next);
+        persistir(next);
+        avisarSalvo('Linha removida.');
     };
 
     const alternarMeta = (i) => setExpandirMeta((prev) => ({ ...prev, [i]: !prev[i] }));
@@ -242,7 +365,12 @@ export default function RelatorioCumprimento() {
         if (!window.confirm('Restaurar o modelo padrão? As edições feitas neste fomento/parcela serão substituídas pelos valores do modelo.')) return;
         const novo = mesclarConfig({}, parcelaSelecionada.categoria);
         setConfig(novo);
+        setCompDraft(complementosDe(novo));
         persistir(novo);
+        setMetaEditando(null); setMetaDraft(null);
+        setProjEditando(null); setProjDraft(null);
+        setNovoAberto(false); setNovoDraft(null);
+        avisarSalvo('Modelo padrão restaurado.');
     };
 
     // ------------------------------------------------------------------
@@ -297,6 +425,26 @@ export default function RelatorioCumprimento() {
     };
 
     // ------------------------------------------------------------------
+    // Select de meta-mãe (compartilhado entre edição e nova linha).
+    // ------------------------------------------------------------------
+    const renderMetaSelect = (valor, onChange) => (
+        <label className="block">
+            <span className="block text-[11px] font-bold text-stone-600 uppercase mb-1">Meta principal (categoria-mãe)</span>
+            <select
+                className="w-full px-3 py-2 border border-cream-200 bg-white rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500"
+                value={valor || ''}
+                onChange={(e) => onChange(e.target.value)}
+            >
+                <option value="">— Selecione a meta —</option>
+                {metas.map((m) => (
+                    <option key={m.id} value={m.id}>{m.titulo}</option>
+                ))}
+            </select>
+            <span className="block text-[11px] text-stone-400 mt-1">Os valores desta linha alimentam o agregado desta meta.</span>
+        </label>
+    );
+
+    // ------------------------------------------------------------------
     // Render
     // ------------------------------------------------------------------
     return (
@@ -307,7 +455,8 @@ export default function RelatorioCumprimento() {
                 </h1>
                 <p className="text-sm text-stone-500 mt-1">
                     Reproduz o modelo oficial em tabelas. Selecione a parcela, confira os valores calculados e use
-                    <strong> Copiar para Word</strong> para colar (Ctrl+V) preservando as tabelas. Os dados do modelo ficam salvos no seu navegador e podem ser editados.
+                    <strong> Copiar para Word</strong> para colar (Ctrl+V) preservando as tabelas. As edições do modelo
+                    ficam salvas no navegador e só são gravadas ao clicar em <strong>Salvar</strong>.
                 </p>
             </div>
 
@@ -389,36 +538,46 @@ export default function RelatorioCumprimento() {
 
                     {/* Dados complementares */}
                     <SecaoCard icone={<Building2 className="w-5 h-5" />} titulo="Dados Complementares" dica="Salvos no navegador (por entidade e fomento)">
-                        {config == null ? (
+                        {config == null || compDraft == null ? (
                             <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
                                 <Loader2 className="w-4 h-4 animate-spin" /> Carregando configuração...
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <Campo rotulo="Organização" valor={config.nomeOrganizacao} onChange={(v) => atualizarConfig({ nomeOrganizacao: v })} />
-                                <Campo rotulo="CNPJ" valor={config.cnpj} onChange={(v) => atualizarConfig({ cnpj: v })} placeholder="00.000.000/0000-00" />
-                                <Campo rotulo="Nº Termo de Fomento" valor={config.termoFomento} onChange={(v) => atualizarConfig({ termoFomento: v })} placeholder="Ex: 002/2026" />
-                                <Campo rotulo="Número do relatório no título" valor={config.numeroRelatorio} onChange={(v) => atualizarConfig({ numeroRelatorio: v })} placeholder="Ex: 003/2026" />
-                                <Campo rotulo="Valor anual do repasse (R$)" valor={config.valorAnual} onChange={(v) => atualizarConfig({ valorAnual: v })} hint="Padrão do modelo: 472.300,00 (editável)." />
-                                <Campo rotulo="Total anual previsto na tabela 2 (R$)" valor={config.totalAnualPrevisto} onChange={(v) => atualizarConfig({ totalAnualPrevisto: v })} hint="Padrão do modelo: 435.424,00 (editável)." />
+                                <Campo rotulo="Organização" valor={compDraft.nomeOrganizacao} onChange={(v) => setCompDraft((p) => ({ ...p, nomeOrganizacao: v }))} />
+                                <Campo rotulo="CNPJ" valor={compDraft.cnpj} onChange={(v) => setCompDraft((p) => ({ ...p, cnpj: v }))} placeholder="00.000.000/0000-00" />
+                                <Campo rotulo="Nº Termo de Fomento" valor={compDraft.termoFomento} onChange={(v) => setCompDraft((p) => ({ ...p, termoFomento: v }))} placeholder="Ex: 002/2026" />
+                                <Campo rotulo="Número do relatório no título" valor={compDraft.numeroRelatorio} onChange={(v) => setCompDraft((p) => ({ ...p, numeroRelatorio: v }))} placeholder="Ex: 003/2026" />
+                                <Campo rotulo="Valor anual do repasse (R$)" valor={compDraft.valorAnual} onChange={(v) => setCompDraft((p) => ({ ...p, valorAnual: v }))} hint="Padrão do modelo: 472.300,00 (editável)." />
+                                <Campo rotulo="Total anual previsto na tabela 2 (R$)" valor={compDraft.totalAnualPrevisto} onChange={(v) => setCompDraft((p) => ({ ...p, totalAnualPrevisto: v }))} hint="Padrão do modelo: 435.424,00 (editável)." />
                                 <div className="md:col-span-2">
-                                    <Campo rotulo="Projeto" valor={config.projeto} onChange={(v) => atualizarConfig({ projeto: v })} />
+                                    <Campo rotulo="Projeto" valor={compDraft.projeto} onChange={(v) => setCompDraft((p) => ({ ...p, projeto: v }))} />
                                 </div>
                                 <div className="md:col-span-2">
-                                    <Campo rotulo="Descrição do Objeto" valor={config.objeto} onChange={(v) => atualizarConfig({ objeto: v })} multiline />
+                                    <Campo rotulo="Descrição do Objeto" valor={compDraft.objeto} onChange={(v) => setCompDraft((p) => ({ ...p, objeto: v }))} multiline />
                                 </div>
-                                <Campo rotulo="Data do repasse" valor={config.dataRepasse} onChange={(v) => atualizarConfig({ dataRepasse: v })} placeholder="DD/MM/AAAA" />
-                                <Campo rotulo="Data do encerramento" valor={config.dataEncerramento} onChange={(v) => atualizarConfig({ dataEncerramento: v })} placeholder="Ex: 21 de setembro de 2026" />
-                                <Campo rotulo="Local do encerramento" valor={config.localEncerramento} onChange={(v) => atualizarConfig({ localEncerramento: v })} />
-                                <Campo rotulo="Município" valor={config.municipio} onChange={(v) => atualizarConfig({ municipio: v })} />
-                                <div className="md:col-span-2 flex justify-end">
+                                <Campo rotulo="Data do repasse" valor={compDraft.dataRepasse} onChange={(v) => setCompDraft((p) => ({ ...p, dataRepasse: v }))} placeholder="DD/MM/AAAA" />
+                                <Campo rotulo="Data do encerramento" valor={compDraft.dataEncerramento} onChange={(v) => setCompDraft((p) => ({ ...p, dataEncerramento: v }))} placeholder="Ex: 21 de setembro de 2026" />
+                                <Campo rotulo="Local do encerramento" valor={compDraft.localEncerramento} onChange={(v) => setCompDraft((p) => ({ ...p, localEncerramento: v }))} />
+                                <Campo rotulo="Município" valor={compDraft.municipio} onChange={(v) => setCompDraft((p) => ({ ...p, municipio: v }))} />
+                                <div className="md:col-span-2 flex items-center justify-end gap-2">
+                                    {compSalvo && <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><Check className="w-3.5 h-3.5" /> Salvo</span>}
                                     <button
                                         onClick={restaurarPadroes}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cream-300 bg-white text-stone-500 text-xs font-semibold hover:bg-cream-50 transition-colors"
+                                        className={btnGhost}
                                     >
                                         <RotateCcw className="w-3.5 h-3.5" /> Restaurar padrões do modelo
                                     </button>
+                                    <button
+                                        onClick={salvarComplementos}
+                                        className={btnPrimary}
+                                    >
+                                        <Save className="w-3.5 h-3.5" /> Salvar dados complementares
+                                    </button>
                                 </div>
+                                <p className="md:col-span-2 text-[11px] text-stone-400">
+                                    As alterações só são gravadas ao clicar em <strong>Salvar dados complementares</strong>.
+                                </p>
                             </div>
                         )}
                     </SecaoCard>
@@ -429,34 +588,76 @@ export default function RelatorioCumprimento() {
                             <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
                                 <Loader2 className="w-4 h-4 animate-spin" /> Carregando...
                             </div>
-                        ) : (config.metas || []).length === 0 ? (
+                        ) : metas.length === 0 ? (
                             <p className="text-sm text-stone-500 text-center py-6">Nenhuma meta configurada para este setor.</p>
                         ) : (
                             <ul className="space-y-3">
-                                {(config.metas || []).map((m, i) => {
-                                    const aberto = !!expandirMeta[i];
+                                {metas.map((m, i) => {
+                                    const editando = metaEditando === i;
+                                    const aberto = editando || !!expandirMeta[i];
+                                    const ehFisica = m.tipo !== 'ADMIN' && m.tipo !== 'INDIRETO';
                                     return (
                                         <li key={m.id || i} className="border border-cream-200 rounded-xl overflow-hidden">
-                                            <button
-                                                type="button"
-                                                onClick={() => alternarMeta(i)}
-                                                className="w-full flex items-center gap-3 px-4 py-3 bg-cream-50/60 hover:bg-cream-100 transition-colors text-left"
-                                            >
-                                                <span className="flex-1 text-sm font-semibold text-stone-800">{m.titulo}</span>
-                                                <span className="text-xs text-stone-500 whitespace-nowrap">
-                                                    Executado: R$ {formatCents(resultado.metasExecutado[i] ?? 0)}
-                                                </span>
-                                                {aberto ? <ChevronUp className="w-4 h-4 text-stone-400" /> : <ChevronDown className="w-4 h-4 text-stone-400" />}
-                                            </button>
-                                            {aberto && (
+                                            <div className="flex items-center border-b border-cream-200 bg-cream-50/60">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => alternarMeta(i)}
+                                                    className="flex-1 flex items-center gap-3 px-4 py-3 hover:bg-cream-100 transition-colors text-left"
+                                                >
+                                                    <span className="flex-1 text-sm font-semibold text-stone-800">{m.titulo}</span>
+                                                    <span className="text-xs text-stone-500 whitespace-nowrap">
+                                                        Executado: R$ {formatCents(resultado.metasExecutado[i] ?? 0)}
+                                                    </span>
+                                                    {aberto ? <ChevronUp className="w-4 h-4 text-stone-400" /> : <ChevronDown className="w-4 h-4 text-stone-400" />}
+                                                </button>
+                                                {!editando && (
+                                                    <button type="button" onClick={() => iniciarEdicaoMeta(i)} className="px-3 py-3 text-stone-500 hover:text-brand-700 transition-colors" title="Editar meta">
+                                                        <Pencil className="w-4 h-4" />
+                                                    </button>
+                                                )}
+                                            </div>
+
+                                            {editando && metaDraft ? (
                                                 <div className="p-4 border-t border-cream-200 space-y-4">
-                                                    <Campo rotulo="Título da meta" valor={m.titulo} onChange={(v) => atualizarMeta(i, { titulo: v })} />
+                                                    <Campo rotulo="Título da meta" valor={metaDraft.titulo} onChange={(v) => setMetaDraft((d) => ({ ...d, titulo: v }))} />
                                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                        <Campo rotulo="Indicador físico (unidade)" valor={m.unidade} onChange={(v) => atualizarMeta(i, { unidade: v })} />
-                                                        <Campo rotulo="Valor previsto anual (R$)" valor={m.valorAnual} onChange={(v) => atualizarMeta(i, { valorAnual: v })} />
+                                                        <Campo rotulo="Indicador físico (unidade)" valor={metaDraft.unidade} onChange={(v) => setMetaDraft((d) => ({ ...d, unidade: v }))} />
+                                                        <Campo rotulo="Valor previsto anual (R$)" valor={metaDraft.valorAnual} onChange={(v) => setMetaDraft((d) => ({ ...d, valorAnual: v }))} />
                                                     </div>
-                                                    <Campo rotulo="Meta executada (SIM / NÃO / Justificativa/Observação)" valor={m.justificativa} onChange={(v) => atualizarMeta(i, { justificativa: v })} multiline />
+                                                    {ehFisica ? (
+                                                        <label className="block">
+                                                            <span className="block text-[11px] font-bold text-stone-600 uppercase mb-1">Status de execução</span>
+                                                            <select
+                                                                className="w-full px-3 py-2 border border-cream-200 bg-white rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500"
+                                                                value={metaDraft.status || 'SIM'}
+                                                                onChange={(e) => setMetaDraft((d) => ({ ...d, status: e.target.value }))}
+                                                            >
+                                                                <option value="SIM">SIM</option>
+                                                                <option value="PARCIAL">PARCIAL</option>
+                                                                <option value="NÃO">NÃO</option>
+                                                            </select>
+                                                        </label>
+                                                    ) : (
+                                                        <p className="text-[11px] text-stone-400">Despesa administrativa/indireta — não exige status de meta física.</p>
+                                                    )}
+                                                    <Campo rotulo="Meta executada (Justificativa/Observação)" valor={metaDraft.justificativa} onChange={(v) => setMetaDraft((d) => ({ ...d, justificativa: v }))} multiline />
+                                                    <div className="flex justify-end gap-2">
+                                                        <button type="button" onClick={cancelarMeta} className={btnGhost}><X className="w-3.5 h-3.5" /> Cancelar</button>
+                                                        <button type="button" onClick={salvarMeta} className={btnPrimary}><Save className="w-3.5 h-3.5" /> Salvar</button>
+                                                    </div>
                                                 </div>
+                                            ) : (
+                                                aberto && (
+                                                    <div className="p-4 border-t border-cream-200 space-y-3">
+                                                        <InfoLinha rotulo="Título" valor={m.titulo} />
+                                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                                            <InfoLinha rotulo="Indicador físico" valor={m.unidade} />
+                                                            <InfoLinha rotulo="Valor previsto anual" valor={`R$ ${m.valorAnual}`} />
+                                                            {ehFisica && <InfoLinha rotulo="Status" valor={m.status || 'SIM'} />}
+                                                        </div>
+                                                        <InfoLinha rotulo="Justificativa/Observação" valor={m.justificativa} />
+                                                    </div>
+                                                )
                                             )}
                                         </li>
                                     );
@@ -474,38 +675,119 @@ export default function RelatorioCumprimento() {
                         ) : (config.projetos || []).length === 0 ? (
                             <p className="text-sm text-stone-500 text-center py-6">Nenhum projeto configurado para este setor.</p>
                         ) : (
-                            <ul className="space-y-3">
-                                {(config.projetos || []).map((p, i) => {
-                                    const aberto = !!expandirProjeto[i];
-                                    return (
-                                        <li key={p.id || i} className="border border-cream-200 rounded-xl overflow-hidden">
-                                            <button
-                                                type="button"
-                                                onClick={() => alternarProjeto(i)}
-                                                className="w-full flex items-center gap-3 px-4 py-3 bg-cream-50/60 hover:bg-cream-100 transition-colors text-left"
-                                            >
-                                                <span className="flex-1 text-sm font-semibold text-stone-800 truncate">{p.projeto}</span>
-                                                <span className="text-xs text-stone-500 whitespace-nowrap">
-                                                    Executado: R$ {formatCents(resultado.projetosExecutado[i] ?? 0)}
-                                                </span>
-                                                {aberto ? <ChevronUp className="w-4 h-4 text-stone-400" /> : <ChevronDown className="w-4 h-4 text-stone-400" />}
-                                            </button>
-                                            {aberto && (
-                                                <div className="p-4 border-t border-cream-200 space-y-4">
-                                                    <Campo rotulo="Projeto" valor={p.projeto} onChange={(v) => atualizarProjeto(i, { projeto: v })} />
-                                                    <Campo rotulo="Meta / Descrição" valor={p.meta} onChange={(v) => atualizarProjeto(i, { meta: v })} multiline />
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                        <Campo rotulo="Valor previsto mensal (R$)" valor={p.mensal} onChange={(v) => atualizarProjeto(i, { mensal: v })} />
-                                                        <Campo rotulo="Valor previsto anual (R$)" valor={p.anual} onChange={(v) => atualizarProjeto(i, { anual: v })} />
-                                                    </div>
-                                                    <Campo rotulo="Professor / Contrato" valor={p.professor} onChange={(v) => atualizarProjeto(i, { professor: v })} />
-                                                    <Campo rotulo="Resultado / Justificativa" valor={p.resultado} onChange={(v) => atualizarProjeto(i, { resultado: v })} multiline />
+                            <div className="space-y-3">
+                                {novoAberto && novoDraft && (
+                                    <div className="border-2 border-brand-300 rounded-xl overflow-hidden">
+                                        <div className="px-4 py-3 bg-brand-50 flex items-center">
+                                            <span className="text-sm font-bold text-brand-700">Nova atividade/projeto</span>
+                                            <span className="ml-auto text-[11px] text-stone-400">Linha adicional controlada por você</span>
+                                        </div>
+                                        <div className="p-4 space-y-4 bg-white">
+                                            <Campo rotulo="Projeto" valor={novoDraft.projeto} onChange={(v) => setNovoDraft((d) => ({ ...d, projeto: v }))} />
+                                            <Campo rotulo="Meta / Descrição" valor={novoDraft.meta} onChange={(v) => setNovoDraft((d) => ({ ...d, meta: v }))} multiline />
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                <Campo rotulo="Valor previsto mensal (R$)" valor={novoDraft.mensal} onChange={(v) => setNovoDraft((d) => ({ ...d, mensal: v }))} />
+                                                <Campo rotulo="Valor previsto anual (R$)" valor={novoDraft.anual} onChange={(v) => setNovoDraft((d) => ({ ...d, anual: v }))} />
+                                            </div>
+                                            <Campo rotulo="Professor / Contrato" valor={novoDraft.professor} onChange={(v) => setNovoDraft((d) => ({ ...d, professor: v }))} />
+                                            <Campo rotulo="Resultado / Justificativa" valor={novoDraft.resultado} onChange={(v) => setNovoDraft((d) => ({ ...d, resultado: v }))} multiline />
+                                            {renderMetaSelect(novoDraft.metaId, (v) => setNovoDraft((d) => ({ ...d, metaId: v })))}
+                                            <Campo
+                                                rotulo="Nomes/aliases para identificar despesas (separados por vírgula)"
+                                                valor={novoDraft.aliasesTexto}
+                                                onChange={(v) => setNovoDraft((d) => ({ ...d, aliasesTexto: v }))}
+                                                hint="Nomes como aparecem nos lançamentos (ex.: Tonico Wolfart, Tonico). O casamento é exato."
+                                            />
+                                            <div className="flex justify-end gap-2">
+                                                <button type="button" onClick={cancelarNovoProjeto} className={btnGhost}><X className="w-3.5 h-3.5" /> Cancelar</button>
+                                                <button type="button" onClick={salvarNovoProjeto} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Adicionar linha</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="flex justify-end">
+                                    {!novoAberto && (
+                                        <button type="button" onClick={iniciarNovoProjeto} className={btnPrimary}>
+                                            <Plus className="w-4 h-4" /> Adicionar projeto/atividade
+                                        </button>
+                                    )}
+                                </div>
+
+                                <ul className="space-y-3">
+                                    {(config.projetos || []).map((p, i) => {
+                                        const editando = projEditando === i;
+                                        const aberto = editando || !!expandirProjeto[i];
+                                        const removivel = !!p._usuario;
+                                        return (
+                                            <li key={p.id || i} className="border border-cream-200 rounded-xl overflow-hidden">
+                                                <div className="flex items-center border-b border-cream-200 bg-cream-50/60">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => alternarProjeto(i)}
+                                                        className="flex-1 flex items-center gap-3 px-4 py-3 hover:bg-cream-100 transition-colors text-left"
+                                                    >
+                                                        <span className="flex-1 text-sm font-semibold text-stone-800 truncate">{p.projeto}</span>
+                                                        <span className="text-xs text-stone-500 whitespace-nowrap">
+                                                            Executado: R$ {formatCents(resultado.projetosExecutado[i] ?? 0)}
+                                                        </span>
+                                                        {aberto ? <ChevronUp className="w-4 h-4 text-stone-400" /> : <ChevronDown className="w-4 h-4 text-stone-400" />}
+                                                    </button>
+                                                    {!editando && (
+                                                        <button type="button" onClick={() => iniciarEdicaoProjeto(i)} className="px-3 py-3 text-stone-500 hover:text-brand-700 transition-colors" title="Editar projeto">
+                                                            <Pencil className="w-4 h-4" />
+                                                        </button>
+                                                    )}
+                                                    {!editando && removivel && (
+                                                        <button type="button" onClick={() => removerProjeto(i)} className="px-3 py-3 text-stone-400 hover:text-red-600 transition-colors" title="Remover linha adicionada">
+                                                            <Trash2 className="w-4 h-4" />
+                                                        </button>
+                                                    )}
                                                 </div>
-                                            )}
-                                        </li>
-                                    );
-                                })}
-                            </ul>
+
+                                                {editando && projDraft ? (
+                                                    <div className="p-4 border-t border-cream-200 space-y-4">
+                                                        <Campo rotulo="Projeto" valor={projDraft.projeto} onChange={(v) => setProjDraft((d) => ({ ...d, projeto: v }))} />
+                                                        <Campo rotulo="Meta / Descrição" valor={projDraft.meta} onChange={(v) => setProjDraft((d) => ({ ...d, meta: v }))} multiline />
+                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                            <Campo rotulo="Valor previsto mensal (R$)" valor={projDraft.mensal} onChange={(v) => setProjDraft((d) => ({ ...d, mensal: v }))} />
+                                                            <Campo rotulo="Valor previsto anual (R$)" valor={projDraft.anual} onChange={(v) => setProjDraft((d) => ({ ...d, anual: v }))} />
+                                                        </div>
+                                                        <Campo rotulo="Professor / Contrato" valor={projDraft.professor} onChange={(v) => setProjDraft((d) => ({ ...d, professor: v }))} />
+                                                        <Campo rotulo="Resultado / Justificativa" valor={projDraft.resultado} onChange={(v) => setProjDraft((d) => ({ ...d, resultado: v }))} multiline />
+                                                        {renderMetaSelect(projDraft.metaId, (v) => setProjDraft((d) => ({ ...d, metaId: v })))}
+                                                        <Campo
+                                                            rotulo="Nomes/aliases para identificar despesas (separados por vírgula)"
+                                                            valor={projDraft.aliasesTexto}
+                                                            onChange={(v) => setProjDraft((d) => ({ ...d, aliasesTexto: v }))}
+                                                            hint="Nomes como aparecem nos lançamentos. O casamento é exato (sem match parcial)."
+                                                        />
+                                                        <div className="flex justify-end gap-2">
+                                                            <button type="button" onClick={cancelarProjeto} className={btnGhost}><X className="w-3.5 h-3.5" /> Cancelar</button>
+                                                            <button type="button" onClick={salvarProjeto} className={btnPrimary}><Save className="w-3.5 h-3.5" /> Salvar</button>
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    aberto && (
+                                                        <div className="p-4 border-t border-cream-200 space-y-3">
+                                                            <InfoLinha rotulo="Projeto" valor={p.projeto} />
+                                                            <InfoLinha rotulo="Meta / Descrição" valor={p.meta} />
+                                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                                                <InfoLinha rotulo="Mensal" valor={`R$ ${p.mensal}`} />
+                                                                <InfoLinha rotulo="Anual" valor={`R$ ${p.anual}`} />
+                                                                <InfoLinha rotulo="Meta principal" valor={metas.find((mm) => mm.id === p.metaId)?.titulo || '—'} />
+                                                            </div>
+                                                            <InfoLinha rotulo="Professor / Contrato" valor={p.professor} />
+                                                            <InfoLinha rotulo="Resultado" valor={p.resultado} />
+                                                            <InfoLinha rotulo="Aliases" valor={(p.professores || []).join(', ')} />
+                                                        </div>
+                                                    )
+                                                )}
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </div>
                         )}
                     </SecaoCard>
 
@@ -560,6 +842,13 @@ export default function RelatorioCumprimento() {
                 <div className="flex flex-col items-center justify-center text-center py-16 text-stone-500">
                     <FileText className="w-10 h-10 text-stone-300 mb-3" />
                     <p className="text-sm">Cadastre parcelas para gerar o relatório de cumprimento.</p>
+                </div>
+            )}
+
+            {/* Toast de salvo */}
+            {salvoMsg && (
+                <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-emerald-600 text-white text-sm font-semibold px-4 py-2.5 rounded-xl shadow-lg">
+                    <Check className="w-4 h-4" /> {salvoMsg}
                 </div>
             )}
         </div>

@@ -27,6 +27,62 @@ export function formatMoeda(valor) {
     return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// Converte um valor monetário (string em formato brasileiro "3.262,00", número ou
+// string numérica) para centavos inteiros. Usado para os valores previstos do
+// template (mensal/anual) que chegam como texto com vírgula decimal.
+export function moedaParaCents(valor) {
+    if (valor == null) return 0;
+    const s = String(valor).trim();
+    if (!s) return 0;
+    let num;
+    if (s.includes(',')) {
+        num = Number(s.replace(/\./g, '').replace(',', '.'));
+    } else {
+        num = Number(s);
+    }
+    if (!Number.isFinite(num)) return 0;
+    return Math.round(num * 100);
+}
+
+// ---------------------------------------------------------------------------
+// Rateio ponderado em centavos.
+// `cents` é o total inteiro a distribuir; `pesos` são os pesos de cada linha
+// (valores monetários em reais — string/número), convertidos internamente para
+// centavos. Usa o método do "maior resto" para que a soma das partes preserve
+// exatamente o total, mesmo quando a divisão não é exata.
+// ---------------------------------------------------------------------------
+export function ratearCents(cents, pesos) {
+    const ws = (pesos || []).map((w) => Math.max(0, moedaParaCents(w)));
+    if (ws.length === 0) return [];
+
+    const total = ws.reduce((a, b) => a + b, 0);
+    if (total <= 0) {
+        // Pesos todos nulos: divisão igualitária com resto nos primeiros.
+        const n = ws.length;
+        const base = Math.floor(cents / n);
+        let resto = cents - base * n;
+        return ws.map(() => {
+            const v = base + (resto > 0 ? 1 : 0);
+            if (resto > 0) resto -= 1;
+            return v;
+        });
+    }
+
+    const partes = ws.map((w) => Math.floor((cents * w) / total));
+    let resto = cents - partes.reduce((a, b) => a + b, 0);
+    if (resto > 0) {
+        // Ordena pelo maior resto fracionário (desempate: maior peso, depois índice).
+        const restos = ws.map((w) => (cents * w) % total);
+        const ordem = ws.map((_, i) => i).sort(
+            (a, b) => (restos[b] - restos[a]) || (ws[b] - ws[a]) || (a - b)
+        );
+        for (let k = 0; k < resto; k += 1) {
+            partes[ordem[k % ordem.length]] += 1;
+        }
+    }
+    return partes;
+}
+
 // ---------------------------------------------------------------------------
 // Normalização de texto (remove acento, caixa baixa, espaços duplicados).
 // Usada no casamento EXATO de nomes de instrutores (sem includes parcial).
@@ -38,6 +94,23 @@ export function normalizarTexto(valor) {
         .toLowerCase()
         .replace(/\s+/g, ' ')
         .trim();
+}
+
+// Transforma uma lista de aliases digitada pelo usuário ("Luis Sehn, Luís Sehn")
+// em um array limpo, sem duplicatas (comparação insensível a acento/caixa) e
+// preservando a grafia original de cada alias para exibição.
+export function normalizarAliases(str) {
+    const vistos = new Set();
+    const out = [];
+    for (const parte of String(str ?? '').split(/[,;]/)) {
+        const t = parte.trim();
+        if (!t) continue;
+        const chave = normalizarTexto(t);
+        if (vistos.has(chave)) continue;
+        vistos.add(chave);
+        out.push(t);
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +244,7 @@ export const METAS_TEMPLATE = [
         unidade: 'UN/02',
         valorAnual: '52.000,00',
         professores: ['marcos adam', 'juliane jantsch'],
+        status: 'SIM',
         justificativa: 'Sim, executado por Marcos Adam e Juliane Jantsch;',
     },
     {
@@ -179,6 +253,7 @@ export const METAS_TEMPLATE = [
         unidade: 'UN /03',
         valorAnual: '110.000,00',
         professores: ['felipe babick', 'luis sehn', 'tonico wolfart'],
+        status: 'SIM',
         justificativa: 'Sim – Executado por Felipe Babick, Luis Sehn e Tonico Wolfart',
     },
     {
@@ -196,6 +271,7 @@ export const METAS_TEMPLATE = [
         unidade: 'UN/04',
         valorAnual: '169.000,00',
         professores: ['alan junior mayer', 'felipe borba', 'fernando borba', 'jonathan kich leite'],
+        status: 'SIM',
         justificativa: 'Sim – executado Alan Mayer, Felipe Borba, Fernando Borda e Jonathan Leite;',
     },
     {
@@ -213,6 +289,7 @@ export const METAS_TEMPLATE = [
         unidade: 'UN/02',
         valorAnual: '75.000,00',
         professores: ['jonathan leite', 'darlei bienert'],
+        status: 'SIM',
         justificativa: 'Sim, executado por Jonathan Leite e Darlei Bienert;',
     },
     {
@@ -221,6 +298,7 @@ export const METAS_TEMPLATE = [
         unidade: 'UN/01',
         valorAnual: '5.300,00',
         professores: ['rogerio kochhann'],
+        status: 'SIM',
         justificativa: 'Sim, executado por Rogério Kochhann',
     },
 ];
@@ -237,6 +315,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '25.905,00',
         professor: 'Marcos Adam – Contrato n.015/2026',
         resultado: 'O projeto atendeu em torno de 25 alunos, foram apresentadas lista de presença, relatório e fotos que comprovam as aulas. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-danca',
         professores: ['marcos adam'],
         keywords: [],
     },
@@ -248,6 +327,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '38.500,00',
         professor: 'Juliane Jantsch – Contrato n. 013/2026',
         resultado: 'O projeto atendeu em torno de 24 alunos. Foi apresentada lista de presença e fotos. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-danca',
         professores: ['juliane jantsch'],
         keywords: [],
     },
@@ -259,6 +339,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '33.000,00',
         professor: 'Alan Junior Mayer – Contrato n. 006/2026',
         resultado: 'O projeto atendeu em torno de 16 alunos, conforme demonstrado na lista de presenças, também apresentou foto que comprova a execução das aulas. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-escola',
         professores: ['alan junior mayer'],
         keywords: [],
     },
@@ -270,6 +351,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '38.500,00',
         professor: 'Jonathan Leite – Contrato N. 008/2026',
         resultado: 'O projeto de orquestra atendeu em torno de 12 alunos, conforme lista de presenças, relatório e fotos.',
+        metaId: 'meta-grupo-musica',
         professores: ['jonathan leite'],
         keywords: [],
     },
@@ -281,6 +363,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '17.941,00',
         professor: 'Felipe Babick – Contrato N. 001/2026',
         resultado: 'O projeto atendeu em torno de 32 alunos, conforme demonstrado na lista de presenças, também contém foto, consideramos que o objetivo foi atendido. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-canto',
         professores: ['felipe babick'],
         keywords: ['infanto'],
     },
@@ -292,6 +375,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '35.882,00',
         professor: 'Tonico Wolfart – Contrato N. 017/2026',
         resultado: 'O projeto atendeu 22 alunos em São Lourenço e 17 alunos em Quilombo, contém lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido, a meta cumprida.',
+        metaId: 'meta-canto',
         professores: ['tonico wolfart'],
         keywords: [],
     },
@@ -303,6 +387,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '17.941,00',
         professor: 'Felipe Babick – Contrato N. 001/2026',
         resultado: 'O projeto atendeu 16 alunos, conforme lista de presenças, relatório e fotos. Sim, consideramos que o objetivo foi atendido, a meta cumprida.',
+        metaId: 'meta-canto',
         professores: ['felipe babick'],
         keywords: ['monte maria'],
     },
@@ -314,6 +399,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '17.941,00',
         professor: 'Luís Sehn – Contrato n. 007/2026',
         resultado: 'O projeto atendeu 32 alunos, contem lista de presença e foto que comprova a execução objeto. Sim, consideramos que o objetivo foi atingido.',
+        metaId: 'meta-canto',
         professores: ['luis sehn'],
         keywords: ['cidade'],
     },
@@ -325,6 +411,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '17.941,00',
         professor: 'Luís Sehn – Contrato n. 007/2026',
         resultado: 'O projeto atendeu 18 alunos, contém lista de presença e foto que comprova a execução do objeto. Sim, consideramos que o objetivo foi atingido.',
+        metaId: 'meta-canto',
         professores: ['luis sehn'],
         keywords: ['macucozinho'],
     },
@@ -336,6 +423,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '38.500,00',
         professor: 'Darlei Bienert – Contrato n. 004/2026',
         resultado: 'O projeto atendeu em torno de 60 alunos, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-grupo-musica',
         professores: ['darlei bienert'],
         keywords: [],
     },
@@ -347,6 +435,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '38.720,00',
         professor: 'Fernando Borba – Contrato n. 003/2026',
         resultado: 'O projeto atendeu em torno de 73 alunos na cidade e 55 em São Lourenço, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-escola',
         professores: ['fernando borba'],
         keywords: [],
     },
@@ -358,6 +447,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '38.720,00',
         professor: 'Felipe Borba – Contrato n. 002/2026',
         resultado: 'O projeto atendeu em torno de 48 alunos na cidade e 46 em São Lourenço, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-escola',
         professores: ['felipe borba'],
         keywords: [],
     },
@@ -369,6 +459,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '5.280,00',
         professor: 'Rogério Kochhann – Contrato n. 005/2026',
         resultado: 'O projeto foi atendido, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-movimento',
         professores: ['rogerio kochhann'],
         keywords: [],
     },
@@ -380,6 +471,7 @@ export const PROJETOS_TEMPLATE = [
         anual: '58.058,00',
         professor: 'Jonathan Kich Leite – Contrato n. 008/2026',
         resultado: 'O projeto atendeu em torno de 105 alunos na escola CIER e 56 na escola CIEF, conforme consta em lista de presença, relatório e fotos. Sim, consideramos que o objetivo foi atendido.',
+        metaId: 'meta-escola',
         professores: ['jonathan kich leite'],
         keywords: [],
     },
@@ -389,7 +481,7 @@ export const PROJETOS_TEMPLATE = [
 // Configuração padrão
 // ---------------------------------------------------------------------------
 export const DEFAULT_CONFIG = {
-    _versao: 2,
+    _versao: 3,
     nomeOrganizacao: 'INSTITUTO DESPORTIVO ASSISTENCIAL E CULTURAL DE IPORÃ DO OESTE',
     cnpj: CNPJ_INDACI,
     projeto: '',
@@ -426,7 +518,7 @@ const CAMPOS_TEXTO = [
     'totalAnualPrevisto',
 ];
 
-// Mescla a configuração salva com os padrões. Configurações com `_versao` 2 são
+// Mescla a configuração salva com os padrões. Configurações com `_versao` 3 são
 // respeitadas literalmente (campo vazio = usuário limpou); formatos antigos ou
 // sem `_versao` caem nos padrões do modelo. Para Cultura o template é completo;
 // para Esporte os arrays começam vazios.
@@ -435,7 +527,7 @@ export function mesclarConfig(carregado, categoria = '') {
     const isCultura = String(categoria || '').toUpperCase() === 'CULTURA';
     const padroes = isCultura ? DEFAULTS_CULTURA : {};
     const base = { ...DEFAULT_CONFIG, ...padroes };
-    const jaMigrado = c._versao === 2;
+    const jaMigrado = c._versao === 3;
 
     const out = { ...base };
     for (const f of CAMPOS_TEXTO) {
@@ -447,7 +539,20 @@ export function mesclarConfig(carregado, categoria = '') {
     }
     out.metas = (Array.isArray(c.metas) && c.metas.length > 0) ? c.metas : (base.metas || []);
     out.projetos = (Array.isArray(c.projetos) && c.projetos.length > 0) ? c.projetos : (base.projetos || []);
-    out._versao = 2;
+
+    // Backfill de metaId (projetos) e status (metas) a partir do template oficial,
+    // sem sobrescrever edições já feitas pelo usuário (idempotente).
+    out.metas = out.metas.map((m) => {
+        const ref = (base.metas || []).find((b) => b.id && b.id === m.id);
+        if (ref && ref.status != null && m.status == null) return { ...m, status: ref.status };
+        return m;
+    });
+    out.projetos = out.projetos.map((p) => {
+        const ref = (base.projetos || []).find((b) => b.id && b.id === p.id);
+        if (ref && ref.metaId && !p.metaId) return { ...p, metaId: ref.metaId };
+        return p;
+    });
+    out._versao = 3;
     return out;
 }
 
@@ -458,31 +563,50 @@ function textoDaDespesa(d) {
     return normalizarTexto(`${d.descricao || ''} ${d.observacao || ''} ${d.acaoGerr || ''}`);
 }
 
-// Distribui as despesas entre as 7 metas e as 14 linhas de projeto.
-// - Meta: professor determina grupo unívoco; admin/indireto por palavra-chave.
-// - Projeto: professor determina linha única; professores em mais de uma linha
-//   (Felipe Babick, Luís Sehn) são desambiguados por keyword. Sem identificação
-//   segura => "A REVISAR" (nunca rateado presumidamente).
+// Distribui as despesas entre as metas (Tabela 1) e as linhas de projeto
+// (Tabela 2).
+// - Admin/Indireto: identificados por palavra-chave na ação; alimentam as metas
+//   ADMIN/INDIRETO (não exigem meta física).
+// - Projeto: o casamento é feito pela normalização EXATA do nome do instrutor
+//   contra os aliases (`professores`) de cada linha (sem match parcial perigoso).
+// - Ação/descrição (keywords) identifica uma linha única => atribuição direta.
+// - Mesma pessoa em várias linhas e sem identificação única => rateio ponderado
+//   pelo valor mensal previsto (preserva o total, centavo a centavo).
+// - As metas superiores são agregadas a partir das linhas de projeto via
+//   `metaId` (meta-mãe), nunca pela unicidade do professor em uma única meta.
 export function calcularRelatorio({ despesas = [], config }) {
     const metas = (config?.metas || []).map((m, i) => ({ ...m, indice: i }));
     const projetos = (config?.projetos || []).map((p, i) => ({ ...p, indice: i }));
 
+    const metaPorId = new Map();
+    metas.forEach((m, i) => { if (m.id) metaPorId.set(m.id, i); });
+
+    // Fallback legado: professor → meta (usado apenas quando o projeto não tem metaId).
     const profParaMeta = new Map();
     metas.forEach((m) => (m.professores || []).forEach((p) => profParaMeta.set(normalizarTexto(p), m.indice)));
 
-    const profParaProjetos = new Map();
-    projetos.forEach((p) => (p.professores || []).forEach((prof) => {
-        const chave = normalizarTexto(prof);
-        if (!profParaProjetos.has(chave)) profParaProjetos.set(chave, []);
-        profParaProjetos.get(chave).push(p.indice);
+    // alias (normalizado) → lista de linhas de projeto daquele professor.
+    const aliasParaProjetos = new Map();
+    projetos.forEach((p) => (p.professores || []).forEach((alias) => {
+        const chave = normalizarTexto(alias);
+        if (!aliasParaProjetos.has(chave)) aliasParaProjetos.set(chave, []);
+        const lista = aliasParaProjetos.get(chave);
+        if (!lista.includes(p.indice)) lista.push(p.indice);
     }));
 
-    let indiceMetaAdmin = metas.findIndex((m) => m.tipo === 'ADMIN');
-    let indiceMetaIndireto = metas.findIndex((m) => m.tipo === 'INDIRETO');
-    if (indiceMetaAdmin < 0) indiceMetaAdmin = -1;
-    if (indiceMetaIndireto < 0) indiceMetaIndireto = -1;
+    // meta-mãe de cada projeto (metaId explícito > fallback professor).
+    const projetoMetaIndex = projetos.map((p) => {
+        if (p.metaId && metaPorId.has(p.metaId)) return metaPorId.get(p.metaId);
+        for (const prof of (p.professores || [])) {
+            const n = normalizarTexto(prof);
+            if (profParaMeta.has(n)) return profParaMeta.get(n);
+        }
+        return -1;
+    });
 
-    const metasExecutado = metas.map(() => 0);
+    const indiceMetaAdmin = metas.findIndex((m) => m.tipo === 'ADMIN');
+    const indiceMetaIndireto = metas.findIndex((m) => m.tipo === 'INDIRETO');
+
     const projetosExecutado = projetos.map(() => 0);
     let adminCents = 0;
     let indiretoCents = 0;
@@ -492,62 +616,58 @@ export function calcularRelatorio({ despesas = [], config }) {
         const cents = toCents(d.valor);
         const nomeProf = normalizarTexto(d.nomeInstrutor);
         const acaoNorm = normalizarTexto(d.acaoGerr);
+        const texto = textoDaDespesa(d);
 
-        if (REGEX_ADMIN.test(acaoNorm)) {
-            adminCents += cents;
-            if (indiceMetaAdmin >= 0) metasExecutado[indiceMetaAdmin] += cents;
-            continue;
-        }
-        if (REGEX_INDIRETO.test(acaoNorm)) {
-            indiretoCents += cents;
-            if (indiceMetaIndireto >= 0) metasExecutado[indiceMetaIndireto] += cents;
-            continue;
-        }
+        if (REGEX_ADMIN.test(acaoNorm)) { adminCents += cents; continue; }
+        if (REGEX_INDIRETO.test(acaoNorm)) { indiretoCents += cents; continue; }
 
-        if (nomeProf && profParaMeta.has(nomeProf)) {
-            metasExecutado[profParaMeta.get(nomeProf)] += cents;
+        // Linhas cuja keyword aparece no texto da despesa (ação/descrição).
+        const porTexto = projetos
+            .map((p, i) => ({ i, chaves: (p.keywords || []).filter((k) => texto.includes(normalizarTexto(k))) }))
+            .filter((x) => x.chaves.length > 0);
 
-            const candidatos = profParaProjetos.get(nomeProf) || [];
+        let alvos; // índices das linhas que recebem o valor (rateio se >1)
+
+        if (porTexto.length === 1) {
+            // Ação/descrição identifica uma única linha de projeto.
+            alvos = [porTexto[0].i];
+        } else {
+            const candidatos = aliasParaProjetos.get(nomeProf) || [];
             if (candidatos.length === 1) {
-                projetosExecutado[candidatos[0]] += cents;
+                alvos = [candidatos[0]];
             } else if (candidatos.length > 1) {
-                const texto = textoDaDespesa(d);
-                const matches = candidatos.filter((ci) =>
-                    (projetos[ci].keywords || []).some((k) => texto.includes(normalizarTexto(k))));
-                if (matches.length === 1) {
-                    projetosExecutado[matches[0]] += cents;
-                } else {
-                    revisar.push({
-                        nomeInstrutor: d.nomeInstrutor || '',
-                        acao: d.acaoGerr || '',
-                        descricao: d.descricao || d.observacao || '',
-                        valorCents: cents,
-                        motivo: `Professor "${d.nomeInstrutor || ''}" em mais de um projeto sem identificação segura.`,
-                        emMeta: true,
-                    });
-                }
+                // Restringe pelo texto quando possível; senão rateia entre as linhas do professor.
+                const intersecao = porTexto.filter((x) => candidatos.includes(x.i)).map((x) => x.i);
+                alvos = intersecao.length > 0 ? intersecao : candidatos;
             } else {
                 revisar.push({
                     nomeInstrutor: d.nomeInstrutor || '',
                     acao: d.acaoGerr || '',
                     descricao: d.descricao || d.observacao || '',
                     valorCents: cents,
-                    motivo: `Sem linha de projeto correspondente para o professor "${d.nomeInstrutor || ''}".`,
-                    emMeta: true,
+                    motivo: 'Sem professor/atividade identificada para o projeto.',
+                    emMeta: false,
                 });
+                continue;
             }
-            continue;
         }
 
-        revisar.push({
-            nomeInstrutor: d.nomeInstrutor || '',
-            acao: d.acaoGerr || '',
-            descricao: d.descricao || d.observacao || '',
-            valorCents: cents,
-            motivo: 'Sem professor/atividade identificada para o projeto.',
-            emMeta: false,
-        });
+        if (alvos.length === 1) {
+            projetosExecutado[alvos[0]] += cents;
+        } else {
+            const partes = ratearCents(cents, alvos.map((i) => projetos[i].mensal));
+            alvos.forEach((i, k) => { projetosExecutado[i] += partes[k]; });
+        }
     }
+
+    // Agrega as metas superiores a partir das linhas de projeto (meta-mãe) + admin/indireto.
+    const metasExecutado = metas.map(() => 0);
+    if (indiceMetaAdmin >= 0) metasExecutado[indiceMetaAdmin] += adminCents;
+    if (indiceMetaIndireto >= 0) metasExecutado[indiceMetaIndireto] += indiretoCents;
+    projetos.forEach((p, i) => {
+        const mi = projetoMetaIndex[i];
+        if (mi >= 0) metasExecutado[mi] += projetosExecutado[i];
+    });
 
     const totalGeralCents = (despesas || []).reduce((acc, d) => acc + toCents(d.valor), 0);
     const totalProjetosCents = projetosExecutado.reduce((a, b) => a + b, 0);
@@ -648,14 +768,18 @@ function boxIdentificacaoHTML({ config, parcela }) {
 
 function tabelaMetasHTML({ config, resultado }) {
     const metas = config.metas || [];
-    const linhas = metas.map((m, i) => `
+    const linhas = metas.map((m, i) => {
+        const status = (m.status && String(m.status).trim()) || '';
+        const statusHtml = status ? `<strong>${escapeHtml(status)}</strong><br/>` : '';
+        return `
       <tr>
         <td style="${CELL_BORDA}">${escapeHtml(m.titulo)}</td>
         <td style="${CELL_CENTER}">${escapeHtml(m.unidade)}</td>
         <td style="${CELL_RIGHT}">${escapeHtml(previsto(m.valorAnual))}</td>
         <td style="${CELL_RIGHT}">${escapeHtml(moeda(resultado.metasExecutado[i] ?? 0))}</td>
-        <td style="${CELL_BORDA}">${escapeHtml(m.justificativa)}</td>
-      </tr>`).join('');
+        <td style="${CELL_BORDA}">${statusHtml}${escapeHtml(m.justificativa)}</td>
+      </tr>`;
+    }).join('');
     return `
   <table style="${TABLE_BORDA}">
     <thead>
@@ -816,7 +940,8 @@ export function gerarRelatorioTexto({ config, parcela, resultado }) {
     L.push('');
     L.push('METAS');
     (config.metas || []).forEach((m, i) => {
-        L.push(`${m.titulo} | ${m.unidade} | R$ ${m.valorAnual} | R$ ${formatCents(resultado.metasExecutado[i] ?? 0)} | ${m.justificativa}`);
+        const status = (m.status && String(m.status).trim()) ? `${m.status} — ` : '';
+        L.push(`${m.titulo} | ${m.unidade} | R$ ${m.valorAnual} | R$ ${formatCents(resultado.metasExecutado[i] ?? 0)} | ${status}${m.justificativa}`);
     });
     L.push('');
     L.push('PLANO DE APLICAÇÃO DOS RECURSOS FINANCEIROS');
