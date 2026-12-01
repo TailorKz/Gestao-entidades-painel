@@ -13,6 +13,7 @@ import Ginasios from './pages/Ginasios';
 import GradeGinasios from './pages/GradeGinasios';
 import AcoesGerr from './pages/AcoesGerr';
 import ChecklistPagamentos from './pages/ChecklistPagamentos';
+import RelatorioCumprimento from './pages/RelatorioCumprimento';
 import LayoutGestor from './components/LayoutGestor';
 import RequireAuth from './components/RequireAuth';
 
@@ -36,6 +37,7 @@ export default function App() {
                     <Route path="/acoes-gerr" element={<AcoesGerr />} />
                     <Route path="/painel" element={<PainelGestor />} />
                     <Route path="/checklist-pagamentos" element={<ChecklistPagamentos />} />
+                    <Route path="/relatorio-cumprimento" element={<RelatorioCumprimento />} />
                 </Route>
 
                 <Route path="/admin" element={<Navigate to="/gestor" replace />} />
