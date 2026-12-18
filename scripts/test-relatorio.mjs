@@ -8,6 +8,11 @@ import {
     ratearCents,
     normalizarAliases,
     calcularRelatorio,
+    construirCorpoHTML,
+    mesclarConfig,
+    nomesDoProfessor,
+    tokensNome,
+    tokensAcao,
     METAS_TEMPLATE,
     PROJETOS_TEMPLATE,
 } from '../src/services/relatorioCumprimento.js';
@@ -67,6 +72,14 @@ test('normalizarAliases — limpa, deduplica (case/acento) e preserva grafia', (
     assert.deepEqual(normalizarAliases('Luis Sehn, Luís Sehn,  luis sehn'), ['Luis Sehn']);
     assert.deepEqual(normalizarAliases('Jonathan Leite, Jonathan Kich Leite'), ['Jonathan Leite', 'Jonathan Kich Leite']);
     assert.deepEqual(normalizarAliases(''), []);
+});
+
+test('mesclarConfig — preserva vinculos do config carregado (qualquer versão)', () => {
+    const vinculos = [{ professor: 'Fulano', acao: '', projetoId: 'p-x' }];
+    // Mesmo em versão antiga (_versao != 3), os vínculos são preservados.
+    assert.deepEqual(mesclarConfig({ _versao: 2, vinculos }, 'ESPORTE').vinculos, vinculos);
+    // Sem vínculos no carregado → array vazio.
+    assert.deepEqual(mesclarConfig({ _versao: 3 }, 'CULTURA').vinculos, []);
 });
 
 // ---------------------------------------------------------------------------
@@ -219,6 +232,182 @@ test('calcularRelatorio — despesa sem professor/ação e sem texto vai a revis
     const res = calcularRelatorio({ despesas: [despesa(100, '')], config });
     assert.equal(res.revisar.length, 1);
     assert.equal(res.revisar[0].valorCents, 10000);
+});
+
+// ---------------------------------------------------------------------------
+// Helpers de tokenização / extração de nome
+// ---------------------------------------------------------------------------
+test('nomesDoProfessor — extrai o nome antes de "–", " - ", "(" ou "Contrato"', () => {
+    assert.deepEqual(nomesDoProfessor({ professor: 'Marcos Adam – Contrato n.015/2026' }), ['Marcos Adam']);
+    assert.deepEqual(nomesDoProfessor({ professor: 'Jonathan Leite - Contrato N. 008/2026' }), ['Jonathan Leite']);
+    assert.deepEqual(nomesDoProfessor({ professor: 'Rogério Kochhann' }), ['Rogério Kochhann']);
+    assert.deepEqual(nomesDoProfessor({ professor: '' }), []);
+});
+
+test('tokensNome — remove partículas e tokens curtos', () => {
+    assert.deepEqual(tokensNome('Juliano da Silva'), ['juliano', 'silva']);
+    assert.deepEqual(tokensNome('Adriane Lorenzato'), ['adriane', 'lorenzato']);
+    assert.deepEqual(tokensNome('Jonathan Leite'), ['jonathan', 'leite']);
+});
+
+test('tokensAcao — remove partículas e palavras genéricas', () => {
+    assert.deepEqual(tokensAcao('Atividades de Ginástica Coletiva e Atletismo'), ['ginastica', 'coletiva', 'atletismo']);
+    assert.deepEqual(tokensAcao('Aula de violão'), ['violao']);
+});
+
+// ---------------------------------------------------------------------------
+// Novos cenários de atribuição automática
+// ---------------------------------------------------------------------------
+const projetoExtra = (id, projeto, extra = {}) => ({
+    id,
+    projeto,
+    meta: '',
+    mensal: '1.500,00',
+    anual: '16.500,00',
+    professor: '',
+    resultado: '',
+    metaId: '',
+    professores: [],
+    keywords: [],
+    ...extra,
+});
+
+test('calcularRelatorio — nome tolerante (Adriane vs "Adriane Lorenzato") atribui', () => {
+    const config = configCom([
+        projetoExtra('p-adriane', 'Aulas de Ballet', { professores: ['Adriane'], metaId: 'meta-danca' }),
+    ]);
+    const res = calcularRelatorio({ despesas: [despesa(2000, 'Adriane Lorenzato')], config });
+    const i = idxPorId(config.projetos, 'p-adriane');
+    assert.equal(res.projetosExecutado[i], 200000);
+    assert.equal(res.revisar.length, 0);
+});
+
+test('calcularRelatorio — vínculo explícito (professor desconhecido) atribui ao projeto', () => {
+    const config = configCom();
+    config.vinculos = [{ professor: 'Fulano', acao: '', projetoId: 'p-violao' }];
+    const res = calcularRelatorio({ despesas: [despesa(3520, 'Fulano')], config });
+    const iViolao = idxPorId(config.projetos, 'p-violao');
+    assert.equal(res.projetosExecutado[iViolao], 352000);
+    assert.equal(res.revisar.length, 0);
+});
+
+test('calcularRelatorio — ação identifica projeto único (sem aliases)', () => {
+    const config = configCom([
+        projetoExtra('p-ginastica', 'Ginástica Coletiva e Atletismo'),
+    ]);
+    const res = calcularRelatorio({
+        despesas: [despesa(1500, '', { acaoGerr: 'Atividades de Ginástica Coletiva e Atletismo' })],
+        config,
+    });
+    const i = idxPorId(config.projetos, 'p-ginastica');
+    assert.equal(res.projetosExecutado[i], 150000);
+    assert.equal(res.revisar.length, 0);
+});
+
+test('calcularRelatorio — ação ambígua (Futsal/Handebol) vai a revisar', () => {
+    const config = configCom([
+        projetoExtra('p-futsal', 'Futsal'),
+        projetoExtra('p-handebol', 'Handebol'),
+    ]);
+    const res = calcularRelatorio({
+        despesas: [despesa(500, '', { acaoGerr: 'Atividades de Futsal e Handebol' })],
+        config,
+    });
+    assert.equal(res.revisar.length, 1);
+    assert.equal(res.revisar[0].motivo, 'A ação identifica mais de um projeto.');
+});
+
+test('calcularRelatorio — revisar preenche sugestões com projetos similares', () => {
+    const config = configCom([
+        projetoExtra('p-futsal', 'Futsal'),
+    ]);
+    const res = calcularRelatorio({
+        despesas: [despesa(500, '', { acaoGerr: 'Atividades de Futsal' })],
+        config,
+    });
+    assert.equal(res.revisar.length, 1);
+    assert.ok(res.revisar[0].sugestoes.includes('Futsal'));
+    assert.equal(res.revisar[0].motivo, 'Sem professor e ação não identifica um projeto único.');
+});
+
+test('calcularRelatorio — grafia tolerante "Luiz Sehn" rateia 1631/1631 sem revisar', () => {
+    const config = configCom();
+    const res = calcularRelatorio({ despesas: [despesa(3262, 'Luiz Sehn')], config });
+
+    const iCidade = idxPorId(config.projetos, 'p-coral-cidade');
+    const iMacuco = idxPorId(config.projetos, 'p-coral-macucozinho');
+    assert.equal(res.projetosExecutado[iCidade], 163100);
+    assert.equal(res.projetosExecutado[iMacuco], 163100);
+    assert.equal(res.revisar.length, 0);
+});
+
+test('calcularRelatorio — empate "Felipe" resolvido pela meta Canto Coral', () => {
+    const config = configCom();
+    const res = calcularRelatorio({
+        despesas: [despesa(3262, 'Felipe', { acaoGerr: 'Atividades de Canto Coral' })],
+        config,
+    });
+
+    const iInfanto = idxPorId(config.projetos, 'p-coral-infanto');
+    const iMonte = idxPorId(config.projetos, 'p-coral-monte-maria');
+    const iTeclado = idxPorId(config.projetos, 'p-teclado');
+    assert.equal(res.projetosExecutado[iInfanto], 163100);
+    assert.equal(res.projetosExecutado[iMonte], 163100);
+    assert.equal(res.projetosExecutado[iTeclado], 0);
+    assert.equal(res.revisar.length, 0);
+});
+
+test('calcularRelatorio — homônimo "Felipe" sem ação vai a revisar', () => {
+    const config = configCom();
+    const res = calcularRelatorio({ despesas: [despesa(3262, 'Felipe')], config });
+
+    assert.equal(res.revisar.length, 1);
+    assert.equal(res.revisar[0].valorCents, 326200);
+    const iInfanto = idxPorId(config.projetos, 'p-coral-infanto');
+    const iMonte = idxPorId(config.projetos, 'p-coral-monte-maria');
+    const iTeclado = idxPorId(config.projetos, 'p-teclado');
+    assert.equal(res.projetosExecutado[iInfanto], 0);
+    assert.equal(res.projetosExecutado[iMonte], 0);
+    assert.equal(res.projetosExecutado[iTeclado], 0);
+});
+
+test('calcularRelatorio — meta no motivo e sugestões para nome desconhecido', () => {
+    const config = configCom();
+    const res = calcularRelatorio({
+        despesas: [despesa(100, 'Fulano Desconhecido', { acaoGerr: 'Atividades de Canto Coral' })],
+        config,
+    });
+
+    assert.equal(res.revisar.length, 1);
+    assert.ok(res.revisar[0].motivo.includes('Canto Coral'), `motivo: ${res.revisar[0].motivo}`);
+    assert.ok(
+        res.revisar[0].sugestoes.some((t) => /coral/i.test(t)),
+        `sugestões deveriam incluir um projeto de coral: ${res.revisar[0].sugestoes.join(' | ')}`
+    );
+});
+
+test('construirCorpoHTML — indiretas e administrativas em linhas separadas', () => {
+    const config = configCom();
+    const despesas = [
+        despesa(1000, 'Fornecedor', { acaoGerr: 'Despesas administrativas' }),
+        despesa(250, 'Fornecedor', { acaoGerr: 'Despesas indiretas' }),
+    ];
+    const resultado = calcularRelatorio({ despesas, config });
+    const html = construirCorpoHTML({
+        config: { ...config, municipio: 'Iporã do Oeste' },
+        parcela: { numero: 1, categoria: 'CULTURA', valorInicial: '10.000,00' },
+        resultado,
+        logoUrl: 'logo.png',
+    });
+
+    assert.ok(html.includes('Valores correspondentes a despesas indiretas</td>'), 'linha de indiretas');
+    assert.ok(html.includes('Valores correspondentes a despesas administrativas e gest&atilde;o</td>'), 'linha de administrativas');
+    assert.ok(!html.includes('despesas indiretas, administrativas'), 'linha combinada removida');
+    assert.ok(html.includes('R$ 250,00'), 'valor de indiretas formatado');
+    assert.ok(html.includes('R$ 1.000,00'), 'valor de administrativas formatado');
+    assert.equal(resultado.indiretoCents, 25000);
+    assert.equal(resultado.adminCents, 100000);
+    assert.equal(resultado.adminIndiretoCents, 125000);
 });
 
 console.log('Todos os testes passaram.');
