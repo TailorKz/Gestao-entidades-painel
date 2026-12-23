@@ -12,6 +12,7 @@ import {
     toCents, formatCents, carregarConfig, salvarConfig, mesclarConfig,
     calcularRelatorio, construirCorpoHTML, gerarRelatorioHTML, gerarRelatorioTexto,
     CSS_RELATORIO, totalEstimativasCents, normalizarAliases, normalizarTexto,
+    nomesDoProfessor, tokensNome,
 } from '../services/relatorioCumprimento';
 
 const heading = { fontFamily: "'Varela Round', sans-serif" };
@@ -47,6 +48,26 @@ function projetoCommitDe(d) {
         keywords: normalizarAliases(keywordsTexto),
     };
 }
+
+// Ao trocar o instrutor, substitui o nome antigo pelo novo nos aliases,
+// mantendo as demais variações digitadas pelo usuário.
+function aplicarProfessor(setDraft, valor) {
+    setDraft((d) => {
+        const antigo = nomesDoProfessor(d)[0] || '';
+        const tokensAntigo = new Set(tokensNome(antigo));
+        const restantes = normalizarAliases(d.aliasesTexto || '').filter((a) => {
+            const t = tokensNome(a);
+            return !(t.length > 0 && tokensAntigo.size > 0 && t.every((x) => tokensAntigo.has(x)));
+        });
+        const novoNome = (String(valor || '').split(/\s*[–—]\s*|\s+-\s+|\s*\(|\bcontrato\b/i)[0] || '').trim();
+        const aliases = novoNome
+            ? [novoNome, ...restantes.filter((a) => normalizarTexto(a) !== normalizarTexto(novoNome))]
+            : restantes;
+        return { ...d, professor: valor, aliasesTexto: aliases.join(', ') };
+    });
+}
+
+const HINT_PROFESSOR = 'Ao alterar o instrutor, os nomes/aliases são atualizados automaticamente. Ajuste variações extras se necessário.';
 
 function novoProjetoDraft() {
     return {
@@ -219,6 +240,7 @@ export default function RelatorioCumprimento() {
     }, [config, parcelaSelecionada, resultado]);
 
     const metas = config?.metas || [];
+    const temProjetos = (config?.projetos || []).length > 0;
 
     // ------------------------------------------------------------------
     // Aviso de salvo (transitório)
@@ -591,6 +613,9 @@ export default function RelatorioCumprimento() {
                         />
                         <ResumoCard icone={<ClipboardList className="w-4 h-4" />} rotulo="Previsão (estimativas)" valor={formatCents(totalEstimadoCents)} neutro />
                     </div>
+                    <p className="text-[11px] text-stone-400 -mt-3">
+                        Despesas indiretas, administrativas e o saldo do município são calculados automaticamente a partir das despesas desta parcela.
+                    </p>
 
                     {divergente && (
                         <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-800 text-sm px-4 py-3 rounded-xl">
@@ -628,24 +653,32 @@ export default function RelatorioCumprimento() {
                                                 <p className="text-[11px] text-stone-500">Sugestão: {g.sugestoes.join(', ')}</p>
                                             )}
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <select
-                                                    className="px-3 py-1.5 border border-red-200 bg-white rounded-xl text-xs text-stone-800 outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500 min-w-[220px]"
-                                                    value={vinculoSel[g.chave] || ''}
-                                                    onChange={(e) => setVinculoSel((s) => ({ ...s, [g.chave]: e.target.value }))}
-                                                >
-                                                    <option value="">Atribuir ao projeto...</option>
-                                                    {(config?.projetos || []).map((p) => (
-                                                        <option key={p.id} value={p.id}>{p.projeto}</option>
-                                                    ))}
-                                                </select>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => vincularGrupo(g)}
-                                                    disabled={!vinculoSel[g.chave]}
-                                                    className={btnPrimary}
-                                                >
-                                                    <Check className="w-3.5 h-3.5" /> Vincular
-                                                </button>
+                                                {temProjetos ? (
+                                                    <>
+                                                        <select
+                                                            className="px-3 py-1.5 border border-red-200 bg-white rounded-xl text-xs text-stone-800 outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500 min-w-[220px]"
+                                                            value={vinculoSel[g.chave] || ''}
+                                                            onChange={(e) => setVinculoSel((s) => ({ ...s, [g.chave]: e.target.value }))}
+                                                        >
+                                                            <option value="">Atribuir ao projeto...</option>
+                                                            {(config?.projetos || []).map((p) => (
+                                                                <option key={p.id} value={p.id}>{p.projeto}</option>
+                                                            ))}
+                                                        </select>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => vincularGrupo(g)}
+                                                            disabled={!vinculoSel[g.chave]}
+                                                            className={btnPrimary}
+                                                        >
+                                                            <Check className="w-3.5 h-3.5" /> Vincular
+                                                        </button>
+                                                    </>
+                                                ) : (
+                                                    <span className="text-xs text-stone-500">
+                                                        Nenhum projeto cadastrado neste setor. Clique em 'Criar projeto' para criar a primeira linha a partir desta despesa.
+                                                    </span>
+                                                )}
                                                 <button type="button" onClick={() => criarProjetoDeGrupo(g)} className={btnGhost}>
                                                     <Plus className="w-3.5 h-3.5" /> Criar projeto
                                                 </button>
@@ -818,10 +851,12 @@ export default function RelatorioCumprimento() {
                             <div className="flex items-center gap-2 text-stone-500 text-sm py-4">
                                 <Loader2 className="w-4 h-4 animate-spin" /> Carregando...
                             </div>
-                        ) : (config.projetos || []).length === 0 ? (
-                            <p className="text-sm text-stone-500 text-center py-6">Nenhum projeto configurado para este setor.</p>
                         ) : (
                             <div className="space-y-3">
+                                <p className="text-[11px] text-stone-400">
+                                    Quando um instrutor aparece em mais de uma linha, uma nota única é rateada proporcionalmente ao valor mensal previsto de cada linha.
+                                </p>
+
                                 {novoAberto && novoDraft && (
                                     <div id="editor-novo-projeto" className="border-2 border-brand-300 rounded-xl overflow-hidden">
                                         <div className="px-4 py-3 bg-brand-50 flex items-center">
@@ -835,7 +870,7 @@ export default function RelatorioCumprimento() {
                                                 <Campo rotulo="Valor previsto mensal (R$)" valor={novoDraft.mensal} onChange={(v) => setNovoDraft((d) => ({ ...d, mensal: v }))} />
                                                 <Campo rotulo="Valor previsto anual (R$)" valor={novoDraft.anual} onChange={(v) => setNovoDraft((d) => ({ ...d, anual: v }))} />
                                             </div>
-                                            <Campo rotulo="Professor / Contrato" valor={novoDraft.professor} onChange={(v) => setNovoDraft((d) => ({ ...d, professor: v }))} />
+                                            <Campo rotulo="Professor / Contrato" valor={novoDraft.professor} onChange={(v) => aplicarProfessor(setNovoDraft, v)} hint={HINT_PROFESSOR} />
                                             <Campo rotulo="Resultado / Justificativa" valor={novoDraft.resultado} onChange={(v) => setNovoDraft((d) => ({ ...d, resultado: v }))} multiline />
                                             {renderMetaSelect(novoDraft.metaId, (v) => setNovoDraft((d) => ({ ...d, metaId: v })))}
                                             <Campo
@@ -865,6 +900,12 @@ export default function RelatorioCumprimento() {
                                         </button>
                                     )}
                                 </div>
+
+                                {!temProjetos && (
+                                    <p className="text-sm text-stone-500 text-center py-6">
+                                        Nenhum projeto configurado para este setor. Use o botão acima para criar a primeira linha.
+                                    </p>
+                                )}
 
                                 <ul className="space-y-3">
                                     {(config.projetos || []).map((p, i) => {
@@ -905,7 +946,7 @@ export default function RelatorioCumprimento() {
                                                             <Campo rotulo="Valor previsto mensal (R$)" valor={projDraft.mensal} onChange={(v) => setProjDraft((d) => ({ ...d, mensal: v }))} />
                                                             <Campo rotulo="Valor previsto anual (R$)" valor={projDraft.anual} onChange={(v) => setProjDraft((d) => ({ ...d, anual: v }))} />
                                                         </div>
-                                                        <Campo rotulo="Professor / Contrato" valor={projDraft.professor} onChange={(v) => setProjDraft((d) => ({ ...d, professor: v }))} />
+                                                        <Campo rotulo="Professor / Contrato" valor={projDraft.professor} onChange={(v) => aplicarProfessor(setProjDraft, v)} hint={HINT_PROFESSOR} />
                                                         <Campo rotulo="Resultado / Justificativa" valor={projDraft.resultado} onChange={(v) => setProjDraft((d) => ({ ...d, resultado: v }))} multiline />
                                                         {renderMetaSelect(projDraft.metaId, (v) => setProjDraft((d) => ({ ...d, metaId: v })))}
                                                         <Campo
